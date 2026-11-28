@@ -789,6 +789,7 @@ nodes["Acrylic/AcrylicPaint"] = setmetatable({Name = "AcrylicPaint", _children =
 nodes["Elements/Colorpicker"] = setmetatable({Name = "Colorpicker", _children = {}}, {__index = nodeMethods})
 nodes["Acrylic/CreateAcrylic"] = setmetatable({Name = "CreateAcrylic", _children = {}}, {__index = nodeMethods})
 nodes["Components/Notification"] = setmetatable({Name = "Notification", _children = {}}, {__index = nodeMethods})
+nodes["Components/TouchGesture"] = setmetatable({Name = "TouchGesture", _children = {}}, {__index = nodeMethods})
 nodes["Packages/Flipper/Linear"] = setmetatable({Name = "Linear", _children = {}}, {__index = nodeMethods})
 nodes["Packages/Flipper/Signal"] = setmetatable({Name = "Signal", _children = {}}, {__index = nodeMethods})
 nodes["Packages/Flipper/Spring"] = setmetatable({Name = "Spring", _children = {}}, {__index = nodeMethods})
@@ -842,6 +843,9 @@ table.insert(nodes["Components"]._children, nodes["Components/Textbox"])
 nodes["Components/TitleBar"].Parent = nodes["Components"]
 nodes["Components"]["TitleBar"] = nodes["Components/TitleBar"]
 table.insert(nodes["Components"]._children, nodes["Components/TitleBar"])
+nodes["Components/TouchGesture"].Parent = nodes["Components"]
+nodes["Components"]["TouchGesture"] = nodes["Components/TouchGesture"]
+table.insert(nodes["Components"]._children, nodes["Components/TouchGesture"])
 nodes["Components/Window"].Parent = nodes["Components"]
 nodes["Components"]["Window"] = nodes["Components/Window"]
 table.insert(nodes["Components"]._children, nodes["Components/Window"])
@@ -1475,7 +1479,17 @@ function Dialog:Create()
 
 	local RootMotor, RootTransparency = Creator.SpringMotor(1, NewDialog.Root, "GroupTransparency")
 
+	local fitScale = New("UIScale", {Scale=1,Parent=NewDialog.TintFrame})
+	local function fit()
+		local available=Dialog.Window.Root.AbsoluteSize
+		local natural=NewDialog.Root.Size
+		fitScale.Scale=math.min(1,math.max(1,available.X-16)/math.max(1,natural.X.Offset),math.max(1,available.Y-16)/math.max(1,natural.Y.Offset))
+		NewDialog.TintFrame.Size=UDim2.fromScale(1/fitScale.Scale,1/fitScale.Scale)
+	end
+	Creator.AddSignal(Dialog.Window.Root:GetPropertyChangedSignal("AbsoluteSize"),fit)
 	function NewDialog:Open()
+		require(Root.Components.TouchGesture).Cancel()
+		fit()
 		require(Root).DialogOpen = true
 		NewDialog.Scale.Scale = 1.1
 		TintTransparency(0.75)
@@ -1484,6 +1498,7 @@ function Dialog:Create()
 	end
 
 	function NewDialog:Close()
+		require(Root.Components.TouchGesture).Cancel()
 		require(Root).DialogOpen = false
 		TintTransparency(1)
 		RootTransparency(1)
@@ -1504,11 +1519,11 @@ function Dialog:Create()
 		for _, Btn in next, NewDialog.ButtonHolder:GetChildren() do
 			if Btn:IsA("TextButton") then
 				Btn.Size =
-					UDim2.new(1 / NewDialog.Buttons, -(((NewDialog.Buttons - 1) * 10) / NewDialog.Buttons), 0, 32)
+					UDim2.new(1 / NewDialog.Buttons, -(((NewDialog.Buttons - 1) * 10) / NewDialog.Buttons), 0, require(Root).TouchLayout and 44 or 32)
 			end
 		end
 
-		Creator.AddSignal(Button.Frame.MouseButton1Click, function()
+		Creator.AddSignal(Button.Frame.Activated, function()
 			require(Root):SafeCallback(Callback)
 			pcall(function()
 				NewDialog:Close()
@@ -1537,6 +1552,8 @@ return function(Title, Desc, Parent, Hover)
 	Element.TitleLabel = New("TextLabel", {
 		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
 		Text = Title,
+		TextWrapped = true,
+		AutomaticSize = Enum.AutomaticSize.Y,
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 13,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -1599,6 +1616,7 @@ return function(Title, Desc, Parent, Hover)
 		Parent = Parent,
 		AutomaticSize = Enum.AutomaticSize.Y,
 		Text = "",
+		AutoButtonColor = false,
 		LayoutOrder = 7,
 		ThemeTag = {
 			BackgroundColor3 = "Element",
@@ -1974,7 +1992,7 @@ function TabModule:New(Title, Icon, Parent)
 	end
 
 	Tab.Frame = New("TextButton", {
-		Size = UDim2.new(1, 0, 0, 34),
+		Size = UDim2.new(1, 0, 0, Library.TouchLayout and 44 or 34),
 		BackgroundTransparency = 1,
 		Parent = Parent,
 		ThemeTag = {
@@ -2036,6 +2054,10 @@ function TabModule:New(Title, Icon, Parent)
 		BorderSizePixel = 0,
 		CanvasSize = UDim2.fromScale(0, 0),
 		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Active = true,
+		ScrollingEnabled = true,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
 	}, {
 		ContainerLayout,
 		New("UIPadding", {
@@ -2046,9 +2068,7 @@ function TabModule:New(Title, Icon, Parent)
 		}),
 	})
 
-	Creator.AddSignal(ContainerLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-		Tab.ContainerFrame.CanvasSize = UDim2.new(0, 0, 0, ContainerLayout.AbsoluteContentSize.Y + 2)
-	end)
+
 
 	Tab.Motor, Tab.SetTransparency = Creator.SpringMotor(1, Tab.Frame, "BackgroundTransparency")
 
@@ -2064,7 +2084,7 @@ function TabModule:New(Title, Icon, Parent)
 	Creator.AddSignal(Tab.Frame.MouseButton1Up, function()
 		Tab.SetTransparency(Tab.Selected and 0.85 or 0.89)
 	end)
-	Creator.AddSignal(Tab.Frame.MouseButton1Click, function()
+	Creator.AddSignal(Tab.Frame.Activated, function()
 		TabModule:SelectTab(TabIndex)
 	end)
 
@@ -2092,6 +2112,9 @@ end
 function TabModule:SelectTab(Tab)
 	local Window = TabModule.Window
 
+	require(Root.Components.TouchGesture).Cancel()
+	Window:ClosePopups()
+	if Window.Compact then Window:SetNavigationVisible(false) end
 	TabModule.SelectedTab = Tab
 
 	for _, TabObject in next, TabModule.Tabs do
@@ -2302,7 +2325,7 @@ return function(Config)
 		AddSignal(Button.Frame.MouseButton1Up, function()
 			SetTransparency(0.94)
 		end)
-		AddSignal(Button.Frame.MouseButton1Click, Button.Callback)
+		AddSignal(Button.Frame.Activated, Button.Callback)
 
 		Button.SetCallback = function(Func)
 			Button.Callback = Func
@@ -2401,6 +2424,98 @@ return function(Config)
 	return TitleBar
 end
 end
+modules[nodes["Components/TouchGesture"]] = function(script, require)
+-- One pointer dispatcher shared by sliders and color controls.
+local UIS = game:GetService("UserInputService")
+local Root = script.Parent.Parent
+local Creator = require(Root.Creator)
+local Touch: any = {}
+local active
+
+function Touch.ResolveAxis(dx, dy)
+	if math.max(math.abs(dx), math.abs(dy)) < 8 then return "Pending" end
+	return math.abs(dx) > math.abs(dy) * 1.15 and "Adjust" or "Scroll"
+end
+
+local function point(input)
+	return Vector2.new(input.Position.X, input.Position.Y)
+end
+
+local function visible(control)
+	local current = control
+	while current do
+		if current:IsA("GuiObject") and not current.Visible then return false end
+		current = current.Parent
+	end
+	return control.Parent ~= nil
+end
+
+function Touch.Cancel()
+	local gesture = active
+	active = nil
+	if gesture and gesture.Scroll and gesture.Scroll.Parent then
+		gesture.Scroll.ScrollingEnabled = gesture.WasScrolling
+	end
+end
+
+local function owns(input)
+	return active and (input == active.Input or (active.Mouse
+		and input.UserInputType == Enum.UserInputType.MouseMovement))
+end
+
+local function update(input)
+	if not owns(input) then return end
+	local gesture = active
+	if not visible(gesture.Control) then Touch.Cancel(); return end
+	local position = point(input)
+	local delta = position - gesture.Start
+	if gesture.Mode == "Pending" then gesture.Mode = Touch.ResolveAxis(delta.X, delta.Y) end
+	if gesture.Mode == "Adjust" then
+		gesture.Callback(position)
+	elseif gesture.Mode == "Scroll" and gesture.Scroll and gesture.WasScrolling then
+		local scroll = gesture.Scroll
+		local maximum = math.max(0, scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y)
+		scroll.CanvasPosition = Vector2.new(gesture.Canvas.X,
+			math.clamp(gesture.Canvas.Y - delta.Y, 0, maximum))
+	end
+end
+
+Creator.AddSignal(UIS.InputChanged, update)
+Creator.AddSignal(UIS.InputEnded, function(input)
+	if not active then return end
+	if input ~= active.Input and not (active.Mouse and input.UserInputType == Enum.UserInputType.MouseButton1) then return end
+	local gesture = active
+	if input.UserInputState ~= Enum.UserInputState.Cancel and visible(gesture.Control) then
+		update(input)
+		if gesture.Mode == "Pending" then gesture.Callback(point(input)) end
+	end
+	Touch.Cancel()
+end)
+Creator.AddSignal(UIS.WindowFocusReleased, Touch.Cancel)
+
+function Touch.Bind(control, scroll, axis, callback)
+	control.Active = true
+	Creator.AddSignal(control.InputBegan, function(input)
+		if active or not visible(control) then return end
+		local mouse = input.UserInputType == Enum.UserInputType.MouseButton1
+		if not mouse and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		-- Window content must not receive touches through a modal dialog.
+		local library = require(Root)
+		if library.DialogOpen and scroll then return end
+		active = {Input=input, Mouse=mouse, Control=control, Scroll=scroll, Callback=callback,
+			Start=point(input), Canvas=scroll and scroll.CanvasPosition,
+			WasScrolling=scroll and scroll.ScrollingEnabled,
+			Mode=(mouse or axis == "Both") and "Adjust" or "Pending"}
+		if scroll then scroll.ScrollingEnabled = false end
+		if active.Mode == "Adjust" then callback(point(input)) end
+	end)
+	Creator.AddSignal(control.Destroying, function()
+		if active and active.Control == control then Touch.Cancel() end
+	end)
+end
+
+return Touch
+end
 modules[nodes["Components/Window"]] = function(script, require)
 -- i will rewrite this someday
 local UserInputService = game:GetService("UserInputService")
@@ -2466,6 +2581,10 @@ return function(Config)
 		BorderSizePixel = 0,
 		CanvasSize = UDim2.fromScale(0, 0),
 		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Active = true,
+		ScrollingEnabled = true,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
 	}, {
 		New("UIListLayout", {
 			Padding = UDim.new(0, 4),
@@ -2518,6 +2637,8 @@ return function(Config)
 		ResizeStartFrame,
 	})
 
+	Window.TabFrame = TabFrame
+	Window.ResizeHandle = ResizeStartFrame
 	Window.TitleBar = require(script.Parent.TitleBar)({
 		Title = Config.Title,
 		SubTitle = Config.SubTitle,
@@ -2575,12 +2696,58 @@ return function(Config)
 	end)
 
 	Window.ContainerPosMotor:onStep(function(Value)
-		Window.ContainerHolder.Position = UDim2.fromOffset(Config.TabWidth + 26, Value)
+		Window.ContainerHolder.Position = UDim2.fromOffset(Window.ContentX or Config.TabWidth + 26, Value)
 	end)
 
+
+	function Window:ClosePopups()
+		for _, option in Library.Options do
+			if option.Type == "Dropdown" and option.Opened then option:Close() end
+		end
+	end
+	function Window:SetNavigationVisible(open)
+		self.NavigationOpen = self.Compact and open == true
+		self.TabFrame.Visible = not self.Compact or self.NavigationOpen
+		self.ContainerHolder.Visible = not self.NavigationOpen
+	end
+	function Window:SetViewportLayout(size, position, tabWidth, compact, touch)
+		require(Root.Components.TouchGesture).Cancel()
+		self:ClosePopups()
+		Dragging = false
+		Resizing = false
+		self.TouchLayout = touch
+		self.Compact = compact
+		Config.TabWidth = tabWidth
+		self.ContentX = compact and 12 or tabWidth + 26
+		self.Size = UDim2.fromOffset(size.X,size.Y)
+		self.Position = UDim2.fromOffset(position.X,position.Y)
+		SizeMotor:setGoal({X=Instant(size.X),Y=Instant(size.Y)})
+		PosMotor:setGoal({X=Instant(position.X),Y=Instant(position.Y)})
+		self.Root.Size = self.Size
+		self.Root.Position = self.Position
+		self.TabFrame.Size = UDim2.new(0,compact and math.min(200,size.X-24) or tabWidth,1,-66)
+		self.TabFrame.ZIndex = compact and 12 or 1
+		self.TabFrame.BackgroundColor3 = Color3.fromRGB(17,29,48)
+		self.TabFrame.BackgroundTransparency = compact and 0.03 or 1
+		self.TabFrame.Active = compact
+		self.TabDisplay.Position = UDim2.fromOffset(compact and 62 or self.ContentX,56)
+		self.TabDisplay.Size = UDim2.new(1,-(compact and 72 or self.ContentX+12),0,28)
+		self.ContainerHolder.Size = UDim2.new(1,-self.ContentX-12,1,-106)
+		self.ContainerPosMotor:setGoal(Instant(94))
+		self.ResizeHandle.Visible = not touch
+		self.TitleBar.MaxButton.Frame.Visible = not touch
+		self:SetNavigationVisible(false)
+	end
+	Creator.AddSignal(Window.Root:GetPropertyChangedSignal("Visible"),function()
+		if not Window.Root.Visible then
+			require(Root.Components.TouchGesture).Cancel()
+			Window:ClosePopups()
+		end
+	end)
 	local OldSizeX
 	local OldSizeY
 	Window.Maximize = function(Value, NoPos, Instant)
+		if Window.TouchLayout then return end
 		Window.Maximized = Value
 		Window.TitleBar.MaxButton.Frame.Icon.Image = Value and Assets.Restore or Assets.Max
 
@@ -2605,6 +2772,7 @@ return function(Config)
 	end
 
 	Creator.AddSignal(Window.TitleBar.Frame.InputBegan, function(Input)
+		if Window.TouchLayout then return end
 		if
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
@@ -2638,6 +2806,7 @@ return function(Config)
 	end)
 
 	Creator.AddSignal(ResizeStartFrame.InputBegan, function(Input)
+		if Window.TouchLayout then return end
 		if
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
@@ -2680,15 +2849,13 @@ return function(Config)
 	end)
 
 	Creator.AddSignal(UserInputService.InputEnded, function(Input)
-		if Resizing == true or Input.UserInputType == Enum.UserInputType.Touch then
+		if Resizing and (Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch) then
 			Resizing = false
 			Window.Size = UDim2.fromOffset(SizeMotor:getValue().X, SizeMotor:getValue().Y)
 		end
 	end)
 
-	Creator.AddSignal(Window.TabHolder.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-		Window.TabHolder.CanvasSize = UDim2.new(0, 0, 0, Window.TabHolder.UIListLayout.AbsoluteContentSize.Y)
-	end)
+
 
 	Creator.AddSignal(UserInputService.InputBegan, function(Input)
 		if Library.Unloaded then return end
@@ -2986,6 +3153,7 @@ function Element:New(Config)
 	Config.Callback = Config.Callback or function() end
 
 	local ButtonFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, true)
+	ButtonFrame.TitleLabel.Size = UDim2.new(1, -40, 0, 14)
 
 	local ButtonIco = New("ImageLabel", {
 		Image = "rbxassetid://10709791437",
@@ -2999,7 +3167,7 @@ function Element:New(Config)
 		},
 	})
 
-	Creator.AddSignal(ButtonFrame.Frame.MouseButton1Click, function()
+	Creator.AddSignal(ButtonFrame.Frame.Activated, function()
 		self.Library:SafeCallback(Config.Callback)
 	end)
 
@@ -3009,14 +3177,10 @@ end
 return Element
 end
 modules[nodes["Elements/Colorpicker"]] = function(script, require)
-local UserInputService = game:GetService("UserInputService")
 local TouchInputService = game:GetService("TouchInputService")
-local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 
-local RenderStepped = RunService.RenderStepped
 local LocalPlayer = Players.LocalPlayer
-local Mouse = LocalPlayer:GetMouse()
 
 local Root = script.Parent.Parent
 local Creator = require(Root.Creator)
@@ -3051,6 +3215,7 @@ function Element:New(Idx, Config)
 	Colorpicker:SetHSVFromRGB(Colorpicker.Value)
 
 	local ColorpickerFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, true)
+	ColorpickerFrame.TitleLabel.Size = UDim2.new(1, -60, 0, 14)
 
 	Colorpicker.SetTitle = ColorpickerFrame.SetTitle
 	Colorpicker.SetDesc = ColorpickerFrame.SetDesc
@@ -3084,7 +3249,7 @@ function Element:New(Idx, Config)
 	local function CreateColorDialog()
 		local Dialog = require(Components.Dialog):Create()
 		Dialog.Title.Text = Colorpicker.Title
-		Dialog.Root.Size = UDim2.fromOffset(430, 330)
+		Dialog.Root.Size = UDim2.fromOffset(Config.Transparency and 480 or 430, 330)
 
 		local Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 		local Transparency = Colorpicker.Transparency
@@ -3233,7 +3398,7 @@ function Element:New(Idx, Config)
 
 		local HueSlider = New("Frame", {
 			Size = UDim2.fromOffset(12, 190),
-			Position = UDim2.fromOffset(210, 55),
+			Position = UDim2.fromOffset(220, 55),
 			Parent = Dialog.Root,
 		}, {
 			New("UICorner", {
@@ -3244,26 +3409,26 @@ function Element:New(Idx, Config)
 		})
 
 		local HexInput = CreateInput()
-		HexInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 260 or 240, 55)
-		CreateInputLabel("Hex", UDim2.fromOffset(Config.Transparency and 360 or 340, 55))
+		HexInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 314 or 270, 55)
+		CreateInputLabel("Hex", UDim2.fromOffset(Config.Transparency and 414 or 370, 55))
 
 		local RedInput = CreateInput()
-		RedInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 260 or 240, 95)
-		CreateInputLabel("Red", UDim2.fromOffset(Config.Transparency and 360 or 340, 95))
+		RedInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 314 or 270, 95)
+		CreateInputLabel("Red", UDim2.fromOffset(Config.Transparency and 414 or 370, 95))
 
 		local GreenInput = CreateInput()
-		GreenInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 260 or 240, 135)
-		CreateInputLabel("Green", UDim2.fromOffset(Config.Transparency and 360 or 340, 135))
+		GreenInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 314 or 270, 135)
+		CreateInputLabel("Green", UDim2.fromOffset(Config.Transparency and 414 or 370, 135))
 
 		local BlueInput = CreateInput()
-		BlueInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 260 or 240, 175)
-		CreateInputLabel("Blue", UDim2.fromOffset(Config.Transparency and 360 or 340, 175))
+		BlueInput.Frame.Position = UDim2.fromOffset(Config.Transparency and 314 or 270, 175)
+		CreateInputLabel("Blue", UDim2.fromOffset(Config.Transparency and 414 or 370, 175))
 
 		local AlphaInput
 		if Config.Transparency then
 			AlphaInput = CreateInput()
-			AlphaInput.Frame.Position = UDim2.fromOffset(260, 215)
-			CreateInputLabel("Alpha", UDim2.fromOffset(360, 215))
+			AlphaInput.Frame.Position = UDim2.fromOffset(314, 215)
+			CreateInputLabel("Alpha", UDim2.fromOffset(414, 215))
 		end
 
 		local TransparencySlider, TransparencyDrag, TransparencyColor
@@ -3300,7 +3465,7 @@ function Element:New(Idx, Config)
 
 			TransparencySlider = New("Frame", {
 				Size = UDim2.fromOffset(12, 190),
-				Position = UDim2.fromOffset(230, 55),
+				Position = UDim2.fromOffset(268, 55),
 				Parent = Dialog.Root,
 				BackgroundTransparency = 1,
 			}, {
@@ -3344,8 +3509,8 @@ function Element:New(Idx, Config)
 			end
 		end
 
-		Creator.AddSignal(HexInput.Input.FocusLost, function(Enter)
-			if Enter then
+		Creator.AddSignal(HexInput.Input.FocusLost, function()
+			do
 				local Success, Result = pcall(Color3.fromHex, HexInput.Input.Text)
 				if Success and typeof(Result) == "Color3" then
 					Hue, Sat, Vib = Color3.toHSV(Result)
@@ -3354,8 +3519,8 @@ function Element:New(Idx, Config)
 			Display()
 		end)
 
-		Creator.AddSignal(RedInput.Input.FocusLost, function(Enter)
-			if Enter then
+		Creator.AddSignal(RedInput.Input.FocusLost, function()
+			do
 				local CurrentColor = GetRGB()
 				local Success, Result = pcall(Color3.fromRGB, RedInput.Input.Text, CurrentColor["G"], CurrentColor["B"])
 				if Success and typeof(Result) == "Color3" then
@@ -3367,8 +3532,8 @@ function Element:New(Idx, Config)
 			Display()
 		end)
 
-		Creator.AddSignal(GreenInput.Input.FocusLost, function(Enter)
-			if Enter then
+		Creator.AddSignal(GreenInput.Input.FocusLost, function()
+			do
 				local CurrentColor = GetRGB()
 				local Success, Result =
 					pcall(Color3.fromRGB, CurrentColor["R"], GreenInput.Input.Text, CurrentColor["B"])
@@ -3381,8 +3546,8 @@ function Element:New(Idx, Config)
 			Display()
 		end)
 
-		Creator.AddSignal(BlueInput.Input.FocusLost, function(Enter)
-			if Enter then
+		Creator.AddSignal(BlueInput.Input.FocusLost, function()
+			do
 				local CurrentColor = GetRGB()
 				local Success, Result =
 					pcall(Color3.fromRGB, CurrentColor["R"], CurrentColor["G"], BlueInput.Input.Text)
@@ -3396,8 +3561,8 @@ function Element:New(Idx, Config)
 		end)
 
 		if Config.Transparency then
-			Creator.AddSignal(AlphaInput.Input.FocusLost, function(Enter)
-				if Enter then
+			Creator.AddSignal(AlphaInput.Input.FocusLost, function()
+				do
 					pcall(function()
 						local Value = tonumber(AlphaInput.Input.Text)
 						if Value >= 0 and Value <= 100 then
@@ -3409,70 +3574,29 @@ function Element:New(Idx, Config)
 			end)
 		end
 
-		Creator.AddSignal(SatVibMap.InputBegan, function(Input)
-			if
-				Input.UserInputType == Enum.UserInputType.MouseButton1
-				or Input.UserInputType == Enum.UserInputType.Touch
-			then
-				while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) and not Library.Unloaded do
-					local MinX = SatVibMap.AbsolutePosition.X
-					local MaxX = MinX + SatVibMap.AbsoluteSize.X
-					local MouseX = math.clamp(Mouse.X, MinX, MaxX)
-
-					local MinY = SatVibMap.AbsolutePosition.Y
-					local MaxY = MinY + SatVibMap.AbsoluteSize.Y
-					local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-					Sat = (MouseX - MinX) / (MaxX - MinX)
-					Vib = 1 - ((MouseY - MinY) / (MaxY - MinY))
-					Display()
-
-					RenderStepped:Wait()
-				end
-			end
+		local Touch = require(Root.Components.TouchGesture)
+		Touch.Bind(SatVibMap,nil,"Both",function(position)
+			Sat=math.clamp((position.X-SatVibMap.AbsolutePosition.X)/math.max(1,SatVibMap.AbsoluteSize.X),0,1)
+			Vib=1-math.clamp((position.Y-SatVibMap.AbsolutePosition.Y)/math.max(1,SatVibMap.AbsoluteSize.Y),0,1)
+			Display()
 		end)
-
-		Creator.AddSignal(HueSlider.InputBegan, function(Input)
-			if
-				Input.UserInputType == Enum.UserInputType.MouseButton1
-				or Input.UserInputType == Enum.UserInputType.Touch
-			then
-				while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) and not Library.Unloaded do
-					local MinY = HueSlider.AbsolutePosition.Y
-					local MaxY = MinY + HueSlider.AbsoluteSize.Y
-					local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-					Hue = ((MouseY - MinY) / (MaxY - MinY))
-					Display()
-
-					RenderStepped:Wait()
-				end
-			end
-		end)
-
-		if Config.Transparency then
-			Creator.AddSignal(TransparencySlider.InputBegan, function(Input)
-				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-					while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) and not Library.Unloaded do
-						local MinY = TransparencySlider.AbsolutePosition.Y
-						local MaxY = MinY + TransparencySlider.AbsoluteSize.Y
-						local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-						Transparency = 1 - ((MouseY - MinY) / (MaxY - MinY))
-						Display()
-
-						RenderStepped:Wait()
-					end
-				end
+		local function bindStrip(strip,callback)
+			local target=New("Frame",{Name="MzpColorTouch",Size=UDim2.new(0,44,1,0),
+				AnchorPoint=Vector2.new(0.5,0),Position=UDim2.fromScale(0.5,0),BackgroundTransparency=1,Parent=strip})
+			Touch.Bind(target,nil,"Both",function(position)
+				callback(math.clamp((position.Y-strip.AbsolutePosition.Y)/math.max(1,strip.AbsoluteSize.Y),0,1))
+				Display()
 			end)
 		end
+		bindStrip(HueSlider,function(value) Hue=value end)
+		if Config.Transparency then bindStrip(TransparencySlider,function(value) Transparency=1-value end) end
 
 		Display()
 
-		Dialog:Button("Done", function()
+		Dialog:Button("确定", function()
 			Colorpicker:SetValue({ Hue, Sat, Vib }, Transparency)
 		end)
-		Dialog:Button("Cancel")
+		Dialog:Button("取消")
 		Dialog:Open()
 	end
 
@@ -3510,7 +3634,7 @@ function Element:New(Idx, Config)
 		Library.Options[Idx] = nil
 	end
 
-	Creator.AddSignal(ColorpickerFrame.Frame.MouseButton1Click, function()
+	Creator.AddSignal(ColorpickerFrame.Frame.Activated, function()
 		CreateColorDialog()
 	end)
 
@@ -3525,8 +3649,8 @@ end
 modules[nodes["Elements/Dropdown"]] = function(script, require)
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
-local Mouse = game:GetService("Players").LocalPlayer:GetMouse()
-local Camera = game:GetService("Workspace").CurrentCamera
+local GuiService = game:GetService("GuiService")
+local Workspace = game:GetService("Workspace")
 
 local Root = script.Parent.Parent
 local Creator = require(Root.Creator)
@@ -3555,6 +3679,13 @@ function Element:New(Idx, Config)
 	local DropdownFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, false)
 	DropdownFrame.DescLabel.Size = UDim2.new(1, -170, 0, 14)
 
+	function Dropdown:Reflow()
+		local stacked=Library.TouchLayout or DropdownFrame.Frame.AbsoluteSize.X<500
+		local reserve=stacked and 0 or 170
+		DropdownFrame.TitleLabel.Size=UDim2.new(1,-reserve,0,14)
+		DropdownFrame.DescLabel.Size=UDim2.new(1,-reserve,0,14)
+		DropdownFrame.LabelHolder.UIPadding.PaddingBottom=UDim.new(0,stacked and 62 or 13)
+	end
 	Dropdown.SetTitle = DropdownFrame.SetTitle
 	Dropdown.SetDesc = DropdownFrame.SetDesc
 
@@ -3610,6 +3741,15 @@ function Element:New(Idx, Config)
 		DropdownDisplay,
 	})
 
+	local baseReflow=Dropdown.Reflow
+	function Dropdown:Reflow()
+		baseReflow(self)
+		local stacked=Library.TouchLayout or DropdownFrame.Frame.AbsoluteSize.X<500
+		DropdownInner.Size=stacked and UDim2.new(1,-20,0,44) or UDim2.fromOffset(160,30)
+		DropdownInner.Position=stacked and UDim2.new(1,-10,1,-32) or UDim2.new(1,-10,0.5,0)
+	end
+	Creator.AddSignal(DropdownFrame.Frame:GetPropertyChangedSignal("AbsoluteSize"),function() Dropdown:Reflow() end)
+	Dropdown:Reflow()
 	local DropdownListLayout = New("UIListLayout", {
 		Padding = UDim.new(0, 3),
 	})
@@ -3623,7 +3763,10 @@ function Element:New(Idx, Config)
 		TopImage = "rbxassetid://6276641225",
 		ScrollBarImageColor3 = Color3.fromRGB(255, 255, 255),
 		ScrollBarImageTransparency = 0.95,
-		ScrollBarThickness = 4,
+		ScrollBarThickness = 6,
+		Active = true,
+		ScrollingEnabled = true,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
 		BorderSizePixel = 0,
 		CanvasSize = UDim2.fromScale(0, 0),
 	}, {
@@ -3662,34 +3805,40 @@ function Element:New(Idx, Config)
 		BackgroundTransparency = 1,
 		Size = UDim2.fromOffset(170, 300),
 		Parent = self.Library.GUI,
+		ZIndex = 50,
 		Visible = false,
 	}, {
 		DropdownHolderFrame,
 		New("UISizeConstraint", {
-			MinSize = Vector2.new(170, 0),
+			MinSize = Vector2.new(100, 0),
 		}),
 	})
 	table.insert(Library.OpenFrames, DropdownHolderCanvas)
 
 	local function RecalculateListPosition()
-		local Add = 0
-		if Camera.ViewportSize.Y - DropdownInner.AbsolutePosition.Y < DropdownHolderCanvas.AbsoluteSize.Y - 5 then
-			Add = DropdownHolderCanvas.AbsoluteSize.Y
-				- 5
-				- (Camera.ViewportSize.Y - DropdownInner.AbsolutePosition.Y)
-				+ 40
-		end
-		DropdownHolderCanvas.Position =
-			UDim2.fromOffset(DropdownInner.AbsolutePosition.X - 1, DropdownInner.AbsolutePosition.Y - 5 - Add)
+		local camera = Workspace.CurrentCamera
+		if not camera then return end
+		local inset, bottom = GuiService:GetGuiInset()
+		local origin = Library.GUI.IgnoreGuiInset and Vector2.zero or inset
+		local minimum = inset - origin + Vector2.new(8,8)
+		local maximum = camera.ViewportSize - bottom - origin - Vector2.new(8,8)
+		local anchor = DropdownInner.AbsolutePosition - origin
+		local extent = DropdownHolderCanvas.AbsoluteSize
+		local x = math.clamp(anchor.X,minimum.X,math.max(minimum.X,maximum.X-extent.X))
+		local below = anchor.Y + DropdownInner.AbsoluteSize.Y + 4
+		local y = below + extent.Y <= maximum.Y and below or anchor.Y - extent.Y - 4
+		DropdownHolderCanvas.Position = UDim2.fromOffset(x,math.clamp(y,minimum.Y,math.max(minimum.Y,maximum.Y-extent.Y)))
 	end
 
 	local ListSizeX = 0
 	local function RecalculateListSize()
-		if #Dropdown.Values > 10 then
-			DropdownHolderCanvas.Size = UDim2.fromOffset(ListSizeX, 392)
-		else
-			DropdownHolderCanvas.Size = UDim2.fromOffset(ListSizeX, DropdownListLayout.AbsoluteContentSize.Y + 10)
-		end
+		local camera = Workspace.CurrentCamera
+		local viewport = camera and camera.ViewportSize or Vector2.new(800,600)
+		local inset,bottom = GuiService:GetGuiInset()
+		local width = math.min(math.max(170,ListSizeX,DropdownInner.AbsoluteSize.X),math.max(100,viewport.X-inset.X-bottom.X-16))
+		local height = math.min(DropdownListLayout.AbsoluteContentSize.Y+10,Library.TouchLayout and 350 or 392,math.max(80,viewport.Y-inset.Y-bottom.Y-32))
+		DropdownHolderCanvas.Size = UDim2.fromOffset(width,height)
+		RecalculateListPosition()
 	end
 
 	local function RecalculateCanvasSize()
@@ -3701,31 +3850,28 @@ function Element:New(Idx, Config)
 
 	Creator.AddSignal(DropdownInner:GetPropertyChangedSignal("AbsolutePosition"), RecalculateListPosition)
 
-	Creator.AddSignal(DropdownInner.MouseButton1Click, function()
+	Creator.AddSignal(DropdownInner.Activated, function()
 		Dropdown:Open()
 	end)
 
 	Creator.AddSignal(UserInputService.InputBegan, function(Input)
-		if
-			Input.UserInputType == Enum.UserInputType.MouseButton1
-			or Input.UserInputType == Enum.UserInputType.Touch
-		then
-			local AbsPos, AbsSize = DropdownHolderFrame.AbsolutePosition, DropdownHolderFrame.AbsoluteSize
-			if
-				Mouse.X < AbsPos.X
-				or Mouse.X > AbsPos.X + AbsSize.X
-				or Mouse.Y < (AbsPos.Y - 20 - 1)
-				or Mouse.Y > AbsPos.Y + AbsSize.Y
-			then
-				Dropdown:Close()
-			end
+		if not Dropdown.Opened then return end
+		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then return end
+		local position = Input.Position
+		local function inside(object)
+			local p,s=object.AbsolutePosition,object.AbsoluteSize
+			return position.X>=p.X and position.X<=p.X+s.X and position.Y>=p.Y and position.Y<=p.Y+s.Y
 		end
+		if not inside(DropdownHolderCanvas) and not inside(DropdownInner) then Dropdown:Close() end
 	end)
 
-	local ScrollFrame = self.ScrollFrame
 	function Dropdown:Open()
+		require(Root.Components.TouchGesture).Cancel()
+		for _, other in Library.Options do
+			if other ~= self and other.Type == "Dropdown" and other.Opened then other:Close() end
+		end
+		RecalculateListSize()
 		Dropdown.Opened = true
-		ScrollFrame.ScrollingEnabled = false
 		DropdownHolderCanvas.Visible = true
 		TweenService:Create(
 			DropdownHolderFrame,
@@ -3736,7 +3882,6 @@ function Element:New(Idx, Config)
 
 	function Dropdown:Close()
 		Dropdown.Opened = false
-		ScrollFrame.ScrollingEnabled = true
 		DropdownHolderFrame.Size = UDim2.fromScale(1, 0.6)
 		DropdownHolderCanvas.Visible = false
 	end
@@ -3822,7 +3967,7 @@ function Element:New(Idx, Config)
 			})
 
 			local Button = New("TextButton", {
-				Size = UDim2.new(1, -5, 0, 32),
+				Size = UDim2.new(1, -5, 0, Library.TouchLayout and 44 or 32),
 				BackgroundTransparency = 1,
 				ZIndex = 23,
 				Text = "",
@@ -3882,11 +4027,8 @@ function Element:New(Idx, Config)
 				SetSelTransparency(Selected and 0 or 1)
 			end
 
-			Creator.AddSignal(ButtonLabel.InputBegan, function(Input)
-				if
-					Input.UserInputType == Enum.UserInputType.MouseButton1
-					or Input.UserInputType == Enum.UserInputType.Touch
-				then
+			Creator.AddSignal(Button.Activated, function()
+				do
 					local Try = not Selected
 
 					if Dropdown:GetActiveValues() == 1 and not Try and not Config.AllowNull then
@@ -4145,6 +4287,7 @@ function Element:New(Idx, Config)
 	local Picking = false
 
 	local KeybindFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, true)
+	KeybindFrame.TitleLabel.Size = UDim2.new(1, -120, 0, 14)
 
 	Keybind.SetTitle = KeybindFrame.SetTitle
 	Keybind.SetDesc = KeybindFrame.SetDesc
@@ -4346,166 +4489,93 @@ end
 return Paragraph
 end
 modules[nodes["Elements/Slider"]] = function(script, require)
-local UserInputService = game:GetService("UserInputService")
 local Root = script.Parent.Parent
 local Creator = require(Root.Creator)
-
+local Touch = require(Root.Components.TouchGesture)
 local New = Creator.New
-local Components = Root.Components
-
 local Element: any = {}
 Element.__index = Element
 Element.__type = "Slider"
 
 function Element:New(Idx, Config)
 	local Library = self.Library
-	assert(Config.Title, "Slider - Missing Title.")
-	assert(Config.Default, "Slider - Missing default value.")
-	assert(Config.Min, "Slider - Missing minimum value.")
-	assert(Config.Max, "Slider - Missing maximum value.")
-	assert(Config.Rounding, "Slider - Missing rounding value.")
+	assert(Config.Title and Config.Min and Config.Max and Config.Default ~= nil, "Slider - Missing settings")
+	assert(Config.Max > Config.Min, "Slider - Invalid range")
+	local Slider: any = {Value=nil, Min=Config.Min, Max=Config.Max, Rounding=Config.Rounding or 0,
+		Callback=Config.Callback or function() end, Type="Slider"}
+	local card = require(Root.Components.Element)(Config.Title, Config.Description, self.Container, false)
+	card.Frame.Name = "MzpSlider_" .. Idx
+	Slider.SetTitle = card.SetTitle
+	Slider.SetDesc = card.SetDesc
+	local dot = New("ImageLabel", {AnchorPoint=Vector2.new(0.5,0.5),
+		Position=UDim2.fromScale(0,0.5), Size=UDim2.fromOffset(24,24), BackgroundTransparency=1,
+		Image="http://www.roblox.com/asset/?id=12266946128", ThemeTag={ImageColor3="Accent"}})
+	local fill = New("Frame", {Size=UDim2.fromScale(0,1), ThemeTag={BackgroundColor3="Accent"}}, {
+		New("UICorner", {CornerRadius=UDim.new(1,0)})})
+	local track = New("Frame", {Name="MzpSliderTrack", AnchorPoint=Vector2.new(1,0.5),
+		Position=UDim2.new(1,-14,0.5,0), Size=UDim2.fromOffset(150,5),
+		BackgroundTransparency=0.4, Parent=card.Frame, ThemeTag={BackgroundColor3="SliderRail"}}, {
+		New("UICorner", {CornerRadius=UDim.new(1,0)}), fill, dot})
+	local hit = New("Frame", {Name="MzpSliderTouch", Active=true, Size=UDim2.new(1,0,0,44),
+		AnchorPoint=Vector2.new(0,0.5), Position=UDim2.fromScale(0,0.5),
+		BackgroundTransparency=1, ZIndex=3, Parent=track})
+	local valueBox = New("TextBox", {Name="MzpSliderValue", Size=UDim2.fromOffset(70,44),
+		AnchorPoint=Vector2.new(1,0.5), Position=UDim2.new(1,-178,0.5,0),
+		BackgroundTransparency=0.85, ClearTextOnFocus=false, Text="", TextSize=14,
+		TextXAlignment=Enum.TextXAlignment.Center, FontFace=Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		Parent=card.Frame, ThemeTag={TextColor3="Text", BackgroundColor3="Element"}}, {
+		New("UICorner", {CornerRadius=UDim.new(0,6)})})
 
-	local Slider: any = {
-		Value = nil,
-		Min = Config.Min,
-		Max = Config.Max,
-		Rounding = Config.Rounding,
-		Callback = Config.Callback or function(Value) end,
-		Type = "Slider",
-	}
-
-	local Dragging = false
-
-	local SliderFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, false)
-	SliderFrame.DescLabel.Size = UDim2.new(1, -170, 0, 14)
-
-	Slider.SetTitle = SliderFrame.SetTitle
-	Slider.SetDesc = SliderFrame.SetDesc
-
-	local SliderDot = New("ImageLabel", {
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, -7, 0.5, 0),
-		Size = UDim2.fromOffset(14, 14),
-		Image = "http://www.roblox.com/asset/?id=12266946128",
-		ThemeTag = {
-			ImageColor3 = "Accent",
-		},
-	})
-
-	local SliderRail = New("Frame", {
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(7, 0),
-		Size = UDim2.new(1, -14, 1, 0),
-	}, {
-		SliderDot,
-	})
-
-	local SliderFill = New("Frame", {
-		Size = UDim2.new(0, 0, 1, 0),
-		ThemeTag = {
-			BackgroundColor3 = "Accent",
-		},
-	}, {
-		New("UICorner", {
-			CornerRadius = UDim.new(1, 0),
-		}),
-	})
-
-	local SliderDisplay = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
-		Text = "Value",
-		TextSize = 12,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-		BackgroundTransparency = 1,
-		Size = UDim2.new(0, 100, 0, 14),
-		Position = UDim2.new(0, -4, 0.5, 0),
-		AnchorPoint = Vector2.new(1, 0.5),
-		ThemeTag = {
-			TextColor3 = "SubText",
-		},
-	})
-
-	local SliderInner = New("Frame", {
-		Size = UDim2.new(1, 0, 0, 4),
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -10, 0.5, 0),
-		BackgroundTransparency = 0.4,
-		Parent = SliderFrame.Frame,
-		ThemeTag = {
-			BackgroundColor3 = "SliderRail",
-		},
-	}, {
-		New("UICorner", {
-			CornerRadius = UDim.new(1, 0),
-		}),
-		New("UISizeConstraint", {
-			MaxSize = Vector2.new(150, math.huge),
-		}),
-		SliderDisplay,
-		SliderFill,
-		SliderRail,
-	})
-
-	Creator.AddSignal(SliderDot.InputBegan, function(Input)
-		if
-			Input.UserInputType == Enum.UserInputType.MouseButton1
-			or Input.UserInputType == Enum.UserInputType.Touch
-		then
-			Dragging = true
-		end
-	end)
-
-	Creator.AddSignal(SliderDot.InputEnded, function(Input)
-		if
-			Input.UserInputType == Enum.UserInputType.MouseButton1
-			or Input.UserInputType == Enum.UserInputType.Touch
-		then
-			Dragging = false
-		end
-	end)
-
-	Creator.AddSignal(UserInputService.InputChanged, function(Input)
-		if
-			Dragging
-			and (
-				Input.UserInputType == Enum.UserInputType.MouseMovement
-				or Input.UserInputType == Enum.UserInputType.Touch
-			)
-		then
-			local SizeScale =
-				math.clamp((Input.Position.X - SliderRail.AbsolutePosition.X) / SliderRail.AbsoluteSize.X, 0, 1)
-			Slider:SetValue(Slider.Min + ((Slider.Max - Slider.Min) * SizeScale))
-		end
-	end)
-
-	function Slider:OnChanged(Func)
-		Slider.Changed = Func
-		Func(Slider.Value)
+	function Slider:Reflow()
+		local stacked = Library.TouchLayout or card.Frame.AbsoluteSize.X < 500
+		local reserve = stacked and 0 or 250
+		card.TitleLabel.Size = UDim2.new(1,-reserve,0,14)
+		card.DescLabel.Size = UDim2.new(1,-reserve,0,14)
+		card.LabelHolder.UIPadding.PaddingBottom = UDim.new(0,stacked and 60 or 13)
+		track.Size = stacked and UDim2.new(1,-112,0,5) or UDim2.fromOffset(150,5)
+		track.AnchorPoint = Vector2.new(stacked and 0 or 1,0.5)
+		track.Position = stacked and UDim2.new(0,18,1,-28) or UDim2.new(1,-14,0.5,0)
+		valueBox.Position = stacked and UDim2.new(1,-10,1,-28) or UDim2.new(1,-178,0.5,0)
 	end
 
-	function Slider:SetValue(Value)
-		self.Value = Library:Round(math.clamp(Value, Slider.Min, Slider.Max), Slider.Rounding)
-		SliderDot.Position = UDim2.new((self.Value - Slider.Min) / (Slider.Max - Slider.Min), -7, 0.5, 0)
-		SliderFill.Size = UDim2.fromScale((self.Value - Slider.Min) / (Slider.Max - Slider.Min), 1)
-		SliderDisplay.Text = tostring(self.Value)
-
-		Library:SafeCallback(Slider.Callback, self.Value)
-		Library:SafeCallback(Slider.Changed, self.Value)
+	function Slider:OnChanged(fn)
+		self.Changed=fn
+		fn(self.Value)
 	end
-
+	function Slider:SetValue(value)
+		if type(value)~="number" or value~=value or math.abs(value)==math.huge then return end
+		local nextValue=Library:Round(math.clamp(value,self.Min,self.Max),self.Rounding)
+		local changed=self.Value~=nextValue
+		self.Value=nextValue
+		local ratio=(nextValue-self.Min)/(self.Max-self.Min)
+		dot.Position=UDim2.fromScale(ratio,0.5)
+		fill.Size=UDim2.fromScale(ratio,1)
+		if not valueBox:IsFocused() then valueBox.Text=tostring(nextValue) end
+		if changed then
+			Library:SafeCallback(self.Callback,nextValue)
+			Library:SafeCallback(self.Changed,nextValue)
+		end
+	end
+	Touch.Bind(hit,self.ScrollFrame,"X",function(position)
+		if track.AbsoluteSize.X<=0 then return end
+		local ratio=math.clamp((position.X-track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)
+		Slider:SetValue(Slider.Min+(Slider.Max-Slider.Min)*ratio)
+	end)
+	Creator.AddSignal(valueBox.FocusLost,function()
+		local value=tonumber(valueBox.Text)
+		if value then Slider:SetValue(value) end
+		valueBox.Text=tostring(Slider.Value)
+	end)
+	Creator.AddSignal(card.Frame:GetPropertyChangedSignal("AbsoluteSize"),function() Slider:Reflow() end)
 	function Slider:Destroy()
-		SliderFrame:Destroy()
-		Library.Options[Idx] = nil
+		card:Destroy()
+		Library.Options[Idx]=nil
 	end
-
+	Slider:Reflow()
 	Slider:SetValue(Config.Default)
-
-	Library.Options[Idx] = Slider
+	Library.Options[Idx]=Slider
 	return Slider
 end
-
 return Element
 end
 modules[nodes["Elements/Toggle"]] = function(script, require)
@@ -4531,6 +4601,7 @@ function Element:New(Idx, Config)
 	}
 
 	local ToggleFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, true)
+	ToggleFrame.TitleLabel.Size = UDim2.new(1, -54, 0, 14)
 	ToggleFrame.DescLabel.Size = UDim2.new(1, -54, 0, 14)
 
 	Toggle.SetTitle = ToggleFrame.SetTitle
@@ -4603,7 +4674,7 @@ function Element:New(Idx, Config)
 		Library.Options[Idx] = nil
 	end
 
-	Creator.AddSignal(ToggleFrame.Frame.MouseButton1Click, function()
+	Creator.AddSignal(ToggleFrame.Frame.Activated, function()
 		Toggle:SetValue(not Toggle.Value)
 	end)
 
@@ -5603,6 +5674,7 @@ function Library:Destroy()
 	if Library.Window and Library.Window.AcrylicPaint.Model then
 		Library.Window.AcrylicPaint.Model:Destroy()
 	end
+	require(Components.TouchGesture).Cancel()
 	Creator.Disconnect()
 	Library.GUI:Destroy()
 	if getgenv and getgenv().Fluent == Library then getgenv().Fluent = nil end
@@ -6512,8 +6584,9 @@ return function(App, Fluent)
     end
     local camera = workspace.CurrentCamera
     local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
-    local width = math.clamp(viewport.X - 30, 540, 760)
-    local height = math.clamp(viewport.Y - 50, 420, 570)
+    Fluent.TouchLayout=game:GetService("UserInputService").TouchEnabled or viewport.X<600 or viewport.Y<430
+    local width = math.min(Fluent.TouchLayout and 920 or 760,math.max(220,viewport.X-24))
+    local height = math.min(Fluent.TouchLayout and 720 or 570,math.max(160,viewport.Y-32))
     local window = Fluent:CreateWindow({
         Title = "Mzp中心",
         SubTitle = "控制中心  ·  Right Shift",
@@ -6621,7 +6694,7 @@ return function(App, Fluent)
         return tab:AddParagraph({Title = title, Content = content})
     end
 
-    paragraph(tabs.Home, "Mzp中心", "点击彩边悬浮“Z”或按右 Shift 开关菜单。悬浮按钮支持触摸拖动。距离单位 studs，范围圈单位 px。")
+    paragraph(tabs.Home, "Mzp中心", "点击彩边悬浮“Z”或按右 Shift 开关菜单。窄屏点“分类”切换页面；上下滑动翻页，横拖滑块调值，点数值可输入。距离单位 studs，范围圈单位 px。")
     local inputStatus = paragraph(tabs.Home, "设备与自瞄触发", "正在识别设备。")
     local aimStatus = paragraph(tabs.Home, "平滑自瞄状态", "等待激活。")
     local summary = paragraph(tabs.Home, "运行状态", "正在读取状态…")
@@ -7684,51 +7757,130 @@ return function(App,Fluent)
     })
     rainbow.Rotation=35
     rainbow.Parent=stroke
-    local scale=Instance.new("UIScale")
-    scale.Name="LaobaViewportScale"
-    scale.Parent=window.Root
-    local activeInput=nil
-    local startInput,startPosition=nil,nil
+    -- Use physical control sizes; never shrink a desktop window for touch.
+    local navigation=Instance.new("TextButton")
+    navigation.Name="MzpNavigationButton"
+    navigation.Size=UDim2.fromOffset(44,44)
+    navigation.Position=UDim2.fromOffset(10,48)
+    navigation.Text="分类"
+    navigation.TextSize=14
+    navigation.Font=Enum.Font.SourceSansSemibold
+    navigation.TextColor3=Color3.fromRGB(218,248,255)
+    navigation.BackgroundColor3=Color3.fromRGB(27,67,89)
+    navigation.BorderSizePixel=0
+    navigation.ZIndex=15
+    navigation.Parent=window.Root
+    local navCorner=Instance.new("UICorner")
+    navCorner.CornerRadius=UDim.new(0,8)
+    navCorner.Parent=navigation
+
+    function App.ComputeMobileLayout(viewport,topLeft,bottomRight,touch)
+        local available=Vector2.new(math.max(1,viewport.X-topLeft.X-bottomRight.X),math.max(1,viewport.Y-topLeft.Y-bottomRight.Y))
+        local margin=available.X<320 and 6 or 10
+        local width=math.min(touch and 920 or 760,math.max(1,available.X-margin*2))
+        local height=math.min(touch and 720 or 570,math.max(1,available.Y-margin*2))
+        local compact=width<600
+        return {Size=Vector2.new(width,height),Offset=(available-Vector2.new(width,height))/2,
+            Available=available,Compact=compact,TabWidth=compact and 0 or (touch and 142 or 148),Touch=touch,Scale=1}
+    end
+    local activeInput,startInput,startPosition
     local moved=false
     local suppressUntil=0
-    local function usableSize()
+    local lastArea,lastOrigin
+    local function screen()
         camera=workspace.CurrentCamera
         local size=camera and camera.ViewportSize or Vector2.new(1280,720)
         local topLeft,bottomRight=GuiService:GetGuiInset()
-        if not Fluent.GUI.IgnoreGuiInset then size-=topLeft+bottomRight end
-        return size
+        local origin=Fluent.GUI.IgnoreGuiInset and topLeft or Vector2.zero
+        return size,topLeft,bottomRight,origin
+    end
+    local function clampButton(position,area,origin)
+        return Vector2.new(math.clamp(position.X,origin.X+6,math.max(origin.X+6,origin.X+area.X-54)),
+            math.clamp(position.Y,origin.Y+6,math.max(origin.Y+6,origin.Y+area.Y-54)))
     end
     local function fit()
-        local size=usableSize()
-        local natural=window.Size
-        local factor=math.min(1,(size.X-20)/math.max(1,natural.X.Offset),(size.Y-20)/math.max(1,natural.Y.Offset))
-        scale.Scale=math.max(0.25,factor)
-        if factor<1 then
-            window.Root.Position=UDim2.fromOffset(math.max(10,(size.X-natural.X.Offset*factor)/2),math.max(10,(size.Y-natural.Y.Offset*factor)/2))
+        if not App.Alive or Fluent.Unloaded then return end
+        activeInput=nil
+        local size,topLeft,bottomRight,origin=screen()
+        local touch=UIS.TouchEnabled or App.IsMobileDevice or size.X<600 or size.Y<430
+        local effectiveBottom=bottomRight
+        if touch and UIS.OnScreenKeyboardVisible then
+            effectiveBottom=Vector2.new(bottomRight.X,math.max(bottomRight.Y,size.Y-UIS.OnScreenKeyboardPosition.Y))
         end
-        local x=button.Position.X.Scale*size.X+button.Position.X.Offset
-        local y=button.Position.Y.Scale*size.Y+button.Position.Y.Offset
-        button.Position=UDim2.fromOffset(math.clamp(x,6,math.max(6,size.X-54)),math.clamp(y,6,math.max(6,size.Y-54)))
+        local layout=App.ComputeMobileLayout(size,topLeft,effectiveBottom,touch)
+        Fluent.TouchLayout=touch
+        window:SetViewportLayout(layout.Size,origin+layout.Offset,layout.TabWidth,layout.Compact,touch)
+        navigation.Visible=layout.Compact
+        for _,option in Fluent.Options do if option.Reflow then option:Reflow() end end
+        for _,tab in window.TabHolder:GetChildren() do
+            if tab:IsA("GuiButton") then tab.Size=UDim2.new(1,0,0,touch and 46 or 34) end
+        end
+        local title=window.TitleBar
+        title.Frame.Size=UDim2.new(1,0,0,touch and 48 or 42)
+        title.MinButton.Frame.Size=UDim2.fromOffset(touch and 44 or 34,touch and 44 or 34)
+        title.CloseButton.Frame.Size=UDim2.fromOffset(touch and 44 or 34,touch and 44 or 34)
+        local accent=window.Root:FindFirstChild("MzpHeaderAccent")
+        if accent then accent.Position=UDim2.fromOffset(15,touch and 47 or 39) end
+        title.MinButton.Frame.Position=UDim2.new(1,touch and -52 or -80,0,4)
+        for _,child in title.Frame:GetChildren() do
+            if child:IsA("Frame") and child:FindFirstChildOfClass("UIListLayout") then
+                child.ClipsDescendants=true
+                child.Size=UDim2.new(1,touch and -116 or -140,1,0)
+                for _,label in child:GetChildren() do
+                    if label:IsA("TextLabel") then label.Visible=label.Text=="Mzp中心" or not touch end
+                end
+            end
+        end
+        local area=layout.Available
+        local p=Vector2.new(button.Position.X.Scale*area.X+button.Position.X.Offset,
+            button.Position.Y.Scale*area.Y+button.Position.Y.Offset)
+        if lastArea then
+            p=origin+Vector2.new((p.X-lastOrigin.X)/math.max(1,lastArea.X-48)*math.max(1,area.X-48),
+                (p.Y-lastOrigin.Y)/math.max(1,lastArea.Y-48)*math.max(1,area.Y-48))
+        end
+        p=clampButton(p,area,origin)
+        button.Position=UDim2.fromOffset(p.X,p.Y)
+        lastArea=area;lastOrigin=origin
+        App.MobileLayout=layout
+        local focused=UIS:GetFocusedTextBox()
+        if focused and focused:IsDescendantOf(window.Root) then
+            task.defer(function()
+                if not App.Alive or not focused.Parent then return end
+                local scroll=focused:FindFirstAncestorWhichIsA("ScrollingFrame")
+                if scroll then
+                    local bottom=focused.AbsolutePosition.Y+focused.AbsoluteSize.Y+8
+                    local edge=scroll.AbsolutePosition.Y+scroll.AbsoluteWindowSize.Y
+                    local maxY=math.max(0,scroll.AbsoluteCanvasSize.Y-scroll.AbsoluteWindowSize.Y)
+                    if bottom>edge then scroll.CanvasPosition=Vector2.new(0,math.clamp(scroll.CanvasPosition.Y+bottom-edge,0,maxY)) end
+                end
+            end)
+        end
     end
+    local queued=false
+    local function queueFit()
+        if queued then return end
+        queued=true
+        task.defer(function() queued=false;fit() end)
+    end
+    App:Connect(navigation.Activated,function()
+        window:ClosePopups()
+        window:SetNavigationVisible(not window.NavigationOpen)
+    end)
     App:Connect(button.InputBegan,function(input)
-        if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-        activeInput=input
-        startInput=input.Position
-        local size=usableSize()
-        local p=button.Position
-        startPosition=Vector2.new(p.X.Scale*size.X+p.X.Offset,p.Y.Scale*size.Y+p.Y.Offset)
+        if activeInput or (input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1) then return end
+        activeInput=input;startInput=input.Position
+        startPosition=Vector2.new(button.Position.X.Offset,button.Position.Y.Offset)
         moved=false
     end)
     App:Connect(UIS.InputChanged,function(input)
         if not activeInput then return end
         if input~=activeInput and not (activeInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then return end
         local delta=input.Position-startInput
-        if Vector2.new(delta.X,delta.Y).Magnitude>7 then moved=true end
+        if Vector2.new(delta.X,delta.Y).Magnitude>8 then moved=true end
         if moved then
             suppressUntil=os.clock()+0.25
-            local size=usableSize()
-            local p=startPosition+Vector2.new(delta.X,delta.Y)
-            button.Position=UDim2.fromOffset(math.clamp(p.X,6,math.max(6,size.X-54)),math.clamp(p.Y,6,math.max(6,size.Y-54)))
+            local p=clampButton(startPosition+Vector2.new(delta.X,delta.Y),lastArea,lastOrigin)
+            button.Position=UDim2.fromOffset(p.X,p.Y)
         end
     end)
     App:Connect(UIS.InputEnded,function(input)
@@ -7737,6 +7889,7 @@ return function(App,Fluent)
             activeInput=nil
         end
     end)
+    App:Connect(UIS.WindowFocusReleased,function() activeInput=nil end)
     App:Connect(button.Activated,function()
         if not App.Alive or os.clock()<suppressUntil then return end
         window:Minimize()
@@ -7745,23 +7898,22 @@ return function(App,Fluent)
     local viewportConnection
     local function bindViewport()
         if viewportConnection then viewportConnection:Disconnect();viewportConnection=nil end
-        if camera then viewportConnection=camera:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
+        camera=workspace.CurrentCamera
+        if camera then viewportConnection=camera:GetPropertyChangedSignal("ViewportSize"):Connect(queueFit) end
     end
     bindViewport()
-    App:Connect(workspace:GetPropertyChangedSignal("CurrentCamera"),function()
-        local nextCamera=workspace.CurrentCamera
-        if nextCamera and camera~=nextCamera then
-            camera=nextCamera
-            bindViewport()
-        end
-        fit()
-    end)
+    App:Connect(workspace:GetPropertyChangedSignal("CurrentCamera"),function() bindViewport();queueFit() end)
+    App:Connect(UIS:GetPropertyChangedSignal("OnScreenKeyboardVisible"),queueFit)
+    App:Connect(UIS:GetPropertyChangedSignal("OnScreenKeyboardPosition"),queueFit)
+    App:Connect(UIS.TextBoxFocused,queueFit)
+    App:Connect(UIS.TextBoxFocusReleased,queueFit)
     App.FloatingButton=button
     App.MobileFit=fit
     App:OnCleanup(function()
         if viewportConnection then viewportConnection:Disconnect();viewportConnection=nil end
-        button:Destroy();scale:Destroy()
-        App.FloatingButton=nil;App.MobileFit=nil
+        activeInput=nil
+        button:Destroy();navigation:Destroy()
+        App.FloatingButton=nil;App.MobileFit=nil;App.MobileLayout=nil
     end)
     fit()
 end
