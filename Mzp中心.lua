@@ -1,6 +1,46 @@
 -- Laoba Wanted - standalone local-source build
 local makeLootRules = (function()
 return function(App)
+    local definitions = {}
+    local rarityNames = {Common="普通",Uncommon="优良",Rare="稀有",Legendary="传奇",Quest="任务",Event="活动"}
+    local colors = {
+        Common=Color3.fromRGB(255,255,255),Uncommon=Color3.fromRGB(186,255,156),
+        Rare=Color3.fromRGB(255,124,248),Legendary=Color3.fromRGB(255,182,57),
+        Quest=Color3.fromRGB(108,59,170),Event=Color3.fromRGB(108,59,170),
+    }
+    local names = {["Gold Bar"]="金条",["Gold Brick"]="金砖",Diamond="钻石",Ruby="红宝石",Sapphire="蓝宝石",
+        Emerald="祖母绿",["Gold Ring"]="金戒指",["Gold Chain"]="金项链",["Silver Chain"]="银项链",
+        ["Diamond Ring"]="钻石戒指",["Pearl Necklace"]="珍珠项链",["Ruby Ring"]="红宝石戒指",
+        ["Sapphire Ring"]="蓝宝石戒指",["Emerald Ring"]="祖母绿戒指",Rollie="名表"}
+    function App:ValuableInfo(g)
+        if not g then return nil end
+        local kind=g.gizmoType or g.ClassName
+        if kind~="Lootable" and kind~="WorldItem" then return nil end
+        local properties=g.properties or {}
+        local name=kind=="WorldItem" and (properties.itemName or properties.toolName) or g.name
+        if type(name)~="string" then return nil end
+        local data=definitions[name]
+        if data==nil then
+            local objects=self.Game and self.Game.Objects
+            if not objects then return nil end
+            data=objects.GetData(name) or false
+            definitions[name]=data
+        end
+        if not data or data.gizmoType~="Lootable" or type(data.sellValue)~="number"
+            or data.sellValue~=data.sellValue or data.sellValue<=0 or data.sellValue==math.huge then return nil end
+        local model=g.model
+        local rarity=model and model:GetAttribute("rarity") or g.rarity or data.rarity or "Common"
+        local native=self.Game.RarityColors or colors
+        return {Name=name,Label=names[name] or data.displayName or name,Rarity=rarity,
+            RarityLabel=rarityNames[rarity] or tostring(rarity),Color=native[rarity] or colors[rarity] or colors.Common,
+            SellValue=data.sellValue}
+    end
+    function App:ValuableAvailable(g,userId)
+        local state=g.gizmoState or {}
+        local collected=state.collectedPlayers
+        return not (state.disabled or state.isDestroyed or state.robbed or g.isCollected)
+            and not (type(collected)=="table" and table.find(collected,userId))
+    end
     local kinds={Cash=true,CashBundle=true,Currency=true,CashPallet=true,MainCashPile=true}
     function App:CashKind(g)
         if not g then return nil end
@@ -130,7 +170,7 @@ return function(makeReliability,runState,makeLootRules)
         Skeleton = false, HeldItems = true, Identities = true, PlayerColor = Color3.fromRGB(255,129,148),
         VisibleColor = Color3.fromRGB(255,72,85), OccludedColor = Color3.fromRGB(69,220,140),
         PlayerDistance = 1500, ESPHz = 30, LootCash = false, LootSafe = false,
-        LootATM = false, LootDistance = 1500, HideEmpty = true,
+        LootATM = false, LootValuables = false, LootDistance = 1500, HideEmpty = true,
         CashColor = Color3.fromRGB(112,231,175), SafeColor = Color3.fromRGB(255,204,117),
         ATMColor = Color3.fromRGB(139,174,255), AimEnabled = false, AimMode = "Hold",
         AimKey = "MouseButton2", AimFOV = 140, AimShowFOV = true, AimPart = "Head",
@@ -139,10 +179,10 @@ return function(makeReliability,runState,makeLootRules)
         SilentChance = 100, PickupEnabled = false, PickupRange = 18,
         ATMFarmEnabled = false, ATMMinDelay = 6, ATMMaxDelay = 9, ATMDiscover = true, ATMHitInterval = 0.22,
         AutoSafeEnabled = false, AutoSafeRange = 14,
-        TPTravelSpeed = 32, TPMaxStep = 12,
+        FlightEnabled = false,
         AimPrediction = true, AimVehicleTargets = true, NightVision = false, NightVisionStrength = 1,
         AimSkipDowned = true, WeaponStability = false,
-        TravelThroughWalls = true, UITransparency = 0.35,
+        UITransparency = 0.35,
         VehicleFOVEnabled = true, VehicleAimFOV = 180, VehicleSilentFOV = 180, VehicleCircleMode = "原生准星",
     }
     local bounds = {
@@ -150,7 +190,7 @@ return function(makeReliability,runState,makeLootRules)
         AimFOV={20,600}, AimDistance={50,3000}, AimSmooth={1,30},
         SilentFOV={20,600}, SilentDistance={50,3000}, SilentChance={0,100}, SilentPartWeight={0,100},
         PickupRange={3,100}, ATMMinDelay={6,9}, ATMMaxDelay={6,9}, ATMHitInterval={0.21,0.72}, AutoSafeRange={3,14},
-        TPTravelSpeed={4,60}, TPMaxStep={1,24}, NightVisionStrength={0.2,2},
+        NightVisionStrength={0.2,2},
         UITransparency={0,0.75},
         VehicleAimFOV={20,600},VehicleSilentFOV={20,600},
     }
@@ -181,6 +221,7 @@ return function(makeReliability,runState,makeLootRules)
         self.Config.ATMFarmEnabled = false
         self.Config.PickupEnabled = false
         self.Config.AutoSafeEnabled = false
+        self.Config.FlightEnabled = false
         for i=#self.Cleanup,1,-1 do pcall(self.Cleanup[i]) end
         table.clear(self.Cleanup)
         table.clear(self.Entities)
@@ -233,6 +274,8 @@ return function(makeReliability,runState,makeLootRules)
             local valid,code=pcall(function() return Enum.KeyCode[value] end)
             if not valid or not code or value=="RightShift" or value=="Unknown" then return false end
         end
+        if key=="FlightEnabled" and self.SetFlightEnabled then return self:SetFlightEnabled(value) end
+        if key=="ATMFarmEnabled" and value and self.StopFlight then self:StopFlight("已切换到 ATM 移动") end
         self.Config[key]=value
         if key=="UITransparency" and self.UpdateUITransparency then self:UpdateUITransparency() end
         if (key=="NightVision" or key=="NightVisionStrength") and self.UpdateNightVision then self:UpdateNightVision() end
@@ -249,6 +292,7 @@ return function(makeReliability,runState,makeLootRules)
         for key,value in carriedConfig do App:Set(key,value) end
         if not carriedConfig.SilentParts then App:Set("SilentParts",{[carriedConfig.SilentPart or "Head"]=true}) end
     end
+    App.Config.FlightEnabled=false
     local configPath="LaobaWanted/settings.json"
     function App:SaveConfig()
         local ok,err=pcall(function()
@@ -260,6 +304,7 @@ return function(makeReliability,runState,makeLootRules)
             values.ATMFarmEnabled=false
             values.PickupEnabled=false
             values.AutoSafeEnabled=false
+            values.FlightEnabled=false
             values.AimEnabled=false
             values.SilentEnabled=false
             writefile(configPath,Http:JSONEncode({Version=1,Values=values}))
@@ -278,7 +323,7 @@ return function(makeReliability,runState,makeLootRules)
                         v=Color3.new(math.clamp(v.R,0,1),math.clamp(v.G,0,1),math.clamp(v.B,0,1))
                     end
                 end
-                if k~="ATMFarmEnabled" and k~="PickupEnabled" and k~="AimEnabled" and k~="SilentEnabled" and k~="AutoSafeEnabled" then self:Set(k,v) end
+                if k~="ATMFarmEnabled" and k~="PickupEnabled" and k~="AimEnabled" and k~="SilentEnabled" and k~="AutoSafeEnabled" and k~="FlightEnabled" then self:Set(k,v) end
             end
             if not saved.Values.SilentParts then self:Set("SilentParts",{[saved.Values.SilentPart or "Head"]=true}) end
         end)
@@ -286,6 +331,7 @@ return function(makeReliability,runState,makeLootRules)
         return ok
     end
     function App:ResetConfig()
+        if self.StopFlight then self:StopFlight("已恢复默认设置") end
         for k,v in defaults do self.Config[k]=type(v)=="table" and table.clone(v) or v end
         if self.CancelWaypointTravel then self:CancelWaypointTravel() end
         if self.CancelSafeSequence then self:CancelSafeSequence() end
@@ -300,6 +346,7 @@ return function(makeReliability,runState,makeLootRules)
     for _,name in {"ClientPlayers","ClientParties","ClientGizmos","ClientMarkers","MapMarkers","Tagger","State","TimeUtil","ClientTools","InputHandler","InputButtonsScreen","Objects","UnitUtil","ProjectileUtil","VehicleConstants"} do
         App.Game[name]=load(name)
     end
+    pcall(function() App.Game.RarityColors=load("ClientEffects").Rarities.RARITY_COLORS end)
     function App:LocalObject() return self.Game.ClientPlayers.Get() end
     function App:LocalRoot()
         local character=LP.Character
@@ -381,6 +428,7 @@ return function(makeReliability,runState,makeLootRules)
         if kind=="ATM" then return "ATM" end
         if kind=="WorldSafe" or kind=="GasStationSafe" or kind=="QuestSafe" then return "Safe" end
         if App:CashKind(g) and type(g.CanCollect)=="function" and type(g.AttemptCollect)=="function" then return "Cash" end
+        if App:ValuableInfo(g) then return "Valuable" end
         return nil
     end
     local atmFile="LaobaWanted/atms-"..tostring(game.PlaceVersion)..".json"
@@ -497,6 +545,14 @@ return function(makeReliability,runState,makeLootRules)
                     entry.Available=App:CashAvailable(g)
                     entry.Amount=App:CashAmount(g)
                     entry.Label=App:CashKind(g)=="MainCashPile" and "金库现金堆" or App:CashKind(g)=="CashPallet" and "现金堆" or "现金"
+                end
+                if entry.Kind=="Valuable" then
+                    local info=App:ValuableInfo(g)
+                    entry.Available=info~=nil and App:ValuableAvailable(g,LP.UserId)
+                    if info then
+                        entry.Label=info.Label;entry.Rarity=info.Rarity;entry.RarityLabel=info.RarityLabel
+                        entry.Color=info.Color;entry.SellValue=info.SellValue
+                    end
                 end
                 if entry.Kind=="ATM" then
                     entry.Available=atmStatus(g)=="ready"
@@ -6640,22 +6696,44 @@ return function(App, Fluent)
             object.ElasticBehavior=Enum.ElasticBehavior.WhenScrollable
         end
     end
-    local tabs = {
-        Home = window:AddTab({Title = "总览", Icon = "layout-dashboard"}),
-        Visual = window:AddTab({Title = "人物视觉", Icon = "eye"}),
-        Resources = window:AddTab({Title = "物资与环境", Icon = "package"}),
-        Combat = window:AddTab({Title = "战斗辅助", Icon = "crosshair"}),
-        Movement = window:AddTab({Title = "移动传送", Icon = "map-pin"}),
-        Farm = window:AddTab({Title = "拾取与农场", Icon = "banknote"}),
-        Settings = window:AddTab({Title = "设置", Icon = "settings"}),
+    local tabs = {}
+    -- Explicit creation order also fixes the navigation order on narrow screens.
+    local pages = {
+        {"Home", "总览", "layout-dashboard"},
+        {"Visual", "人物绘制", "eye"},
+        {"Resources", "物资标记", "package"},
+        {"AimPage", "平滑自瞄", "crosshair"},
+        {"SilentPage", "静默自瞄", "target"},
+        {"Combat", "战斗设置", "sliders"},
+        {"Movement", "移动传送", "map-pin"},
+        {"Pickup", "现金拾取", "banknote"},
+        {"Farm", "ATM 农场", "landmark"},
+        {"Safe", "保险箱", "lock"},
+        {"Settings", "界面设置", "settings"},
     }
-    tabs.Players=tabs.Visual:AddSection("人物 ESP")
-    tabs.Loot=tabs.Resources:AddSection("现金、金库与设施标记")
-    tabs.Environment=tabs.Resources:AddSection("环境与夜视")
-    tabs.Prediction=tabs.Combat:AddSection("共用战斗设置")
-    tabs.Aim=tabs.Combat:AddSection("平滑自瞄")
-    tabs.Silent=tabs.Combat:AddSection("静默自瞄")
+    for _, page in ipairs(pages) do
+        tabs[page[1]]=window:AddTab({Title=page[2],Icon=page[3]})
+    end
+    tabs.Players=tabs.Visual:AddSection("显示开关")
+    tabs.PlayerRange=tabs.Visual:AddSection("距离与刷新")
+    tabs.PlayerColors=tabs.Visual:AddSection("遮挡与配色")
+    tabs.Loot=tabs.Resources:AddSection("标记类型")
+    tabs.LootRange=tabs.Resources:AddSection("显示范围与过滤")
+    tabs.LootColors=tabs.Resources:AddSection("标记配色")
+    tabs.Aim=tabs.AimPage:AddSection("启用与触发")
+    tabs.AimTarget=tabs.AimPage:AddSection("目标与平滑")
+    tabs.AimRange=tabs.AimPage:AddSection("范围圈")
+    tabs.AimStatus=tabs.AimPage:AddSection("当前状态")
+    tabs.Silent=tabs.SilentPage:AddSection("启用与部位概率")
+    tabs.SilentRange=tabs.SilentPage:AddSection("距离与范围圈")
+    tabs.SilentStatus=tabs.SilentPage:AddSection("当前状态")
+    tabs.Prediction=tabs.Combat:AddSection("目标过滤与弹道")
+    tabs.Stability=tabs.Combat:AddSection("枪械稳定")
     tabs.Vehicle=tabs.Combat:AddSection("车内范围圈")
+    tabs.Environment=tabs.Settings:AddSection("环境与夜视")
+    tabs.Appearance=tabs.Settings:AddSection("界面外观")
+    tabs.Config=tabs.Settings:AddSection("配置管理")
+    tabs.Session=tabs.Settings:AddSection("会话操作")
     local function toggle(tab, key, title, description)
         local option = tab:AddToggle(key, {
             Title = title, Description = description, Default = value(key),
@@ -6695,14 +6773,12 @@ return function(App, Fluent)
     end
 
     paragraph(tabs.Home, "Mzp中心", "点击彩边悬浮“Z”或按右 Shift 开关菜单。窄屏点“分类”切换页面；上下滑动翻页，横拖滑块调值，点数值可输入。距离单位 studs，范围圈单位 px。")
-    local inputStatus = paragraph(tabs.Home, "设备与自瞄触发", "正在识别设备。")
-    local aimStatus = paragraph(tabs.Home, "平滑自瞄状态", "等待激活。")
+    local inputStatus = paragraph(tabs.AimStatus, "设备与自瞄触发", "正在识别设备。")
+    local aimStatus = paragraph(tabs.AimStatus, "平滑自瞄状态", "等待激活。")
     local summary = paragraph(tabs.Home, "运行状态", "正在读取状态…")
     local recoveryStatus=paragraph(tabs.Home,"稳定性恢复","任务异常时退避重试；等待服务器返回的请求不会重复提交。")
-    local silentStatus = paragraph(tabs.Home, "静默射击适配", "等待适配状态。")
-    local farmStatus = paragraph(tabs.Home, "ATM 农场", "未启动。")
+    local silentStatus = paragraph(tabs.SilentStatus, "静默射击适配", "等待适配状态。")
     local performance = paragraph(tabs.Home, "绘制性能", "缓存读取，复用绘制对象。")
-    local navigationStatus=paragraph(tabs.Home,"标点传送","尚未启动。")
     paragraph(tabs.Home, "功能约定", "人物 ESP 排除队友和同阵营。两种自瞄互斥，并检查遮挡。功能开关和状态以实时适配结果为准。")
 
     toggle(tabs.Players, "PlayerESP", "人物 ESP", "显示有效敌人，排除自己、队友、同阵营和死亡人物。")
@@ -6713,26 +6789,28 @@ return function(App, Fluent)
     toggle(parts, "HealthBars", "血量条")
     toggle(parts, "Skeleton", "人物骨骼")
     toggle(parts, "HeldItems", "当前手持物")
-    local playerRange = tabs.Players
+    local playerRange = tabs.PlayerRange
     slider(playerRange, "PlayerDistance", "最大显示距离 · studs", 100, 5000, 0)
     slider(playerRange, "ESPHz", "ESP 读取频率 · Hz", 10, 60, 0, "降低频率可减少读取开销；绘制对象持续复用。")
-    color(playerRange, "VisibleColor", "掩体外颜色 · 红色")
-    color(playerRange, "OccludedColor", "掩体内颜色 · 绿色")
-    paragraph(playerRange, "逐部位遮挡", "头、躯干、手臂、腿脚分别多点检测。任一部位露出为红色，全部遮挡为绿色；车窗不阻挡，车身和建筑仍阻挡。")
+    color(tabs.PlayerColors, "VisibleColor", "掩体外颜色 · 红色")
+    color(tabs.PlayerColors, "OccludedColor", "掩体内颜色 · 绿色")
+    paragraph(tabs.PlayerColors, "逐部位遮挡", "头、躯干、手臂、腿脚分别多点检测。任一部位露出为红色，全部遮挡为绿色；车窗不阻挡，车身和建筑仍阻挡。")
 
     toggle(tabs.Loot, "LootCash", "现金 / 金库现金堆标记","识别零散现金、托盘现金和金库中央现金堆；显示已复制的真实余额。")
-    color(tabs.Loot, "CashColor", "现金颜色")
+    color(tabs.LootColors, "CashColor", "现金颜色")
     toggle(tabs.Loot, "LootSafe", "保险箱标记")
-    color(tabs.Loot, "SafeColor", "保险箱颜色")
+    toggle(tabs.Loot,"LootValuables","变卖物透视 · 金砖 / 珠宝 / 商品","显示可变卖物名称、真实品级、基础售价和距离；不包含掉落武器。")
+    paragraph(tabs.LootColors,"变卖物品级色","普通：白色 · 优良：浅绿 · 稀有：粉紫 · 传奇：金橙 · 任务 / 活动：紫色。使用游戏原生色表；售价为物品资料中的基础值。")
+    color(tabs.LootColors, "SafeColor", "保险箱颜色")
     toggle(tabs.Loot, "LootATM", "ATM 标记")
-    color(tabs.Loot, "ATMColor", "ATM 颜色")
-    slider(tabs.Loot, "LootDistance", "最大显示距离 · studs", 100, 6000, 0)
-    toggle(tabs.Loot, "HideEmpty", "隐藏已空 / 已损坏物资", "仅使用已识别的真实物资状态。")
+    color(tabs.LootColors, "ATMColor", "ATM 颜色")
+    slider(tabs.LootRange, "LootDistance", "最大显示距离 · studs", 100, 6000, 0)
+    toggle(tabs.LootRange, "HideEmpty", "隐藏已空 / 已损坏物资", "仅使用已识别的真实物资状态。")
     toggle(tabs.Environment,"NightVision","夜视","提高暗处亮度；关闭或卸载时恢复画面设置。")
     slider(tabs.Environment,"NightVisionStrength","夜视强度",0.2,2,1)
 
     toggle(tabs.Prediction,"AimSkipDowned","倒地不瞄","平滑与静默共用；目标倒地后立即退出筛选，恢复后可重新选中。")
-    toggle(tabs.Prediction,"WeaponStability","枪械稳定 · 30% 后座减弱 + 20% 防抖","一个开关同时生效：保留 70% 瞄准后座与 80% 开枪镜头抖动；关闭恢复。")
+    toggle(tabs.Stability,"WeaponStability","枪械稳定 · 30% 后座减弱 + 20% 防抖","一个开关同时生效：保留 70% 瞄准后座与 80% 开枪镜头抖动；关闭恢复。")
     toggle(tabs.Prediction,"AimPrediction","远距离自动预判","自动匹配枪械弹速、目标速度、下坠和风偏；平滑与静默共用。")
     toggle(tabs.Prediction,"AimVehicleTargets","识别车辆乘员","同时支持步行、奔跑和车辆乘员，保留遮挡判断。")
     local predictionStatus=paragraph(tabs.Prediction,"预判状态","等待持枪目标。")
@@ -6755,14 +6833,14 @@ return function(App, Fluent)
         end,
     })
     controls.AimKey = keyOption
-    dropdown(tabs.Aim, "AimPart", "瞄准部位", {"Head", "Torso"}, "Head：头部；Torso：躯干。")
-    slider(tabs.Aim, "AimFOV", "范围圈半径 · px", 20, 600, 0)
-    paragraph(tabs.Aim, "圈心与判定", "步行固定画面中心；车内由“车内范围圈”设置决定。显示圈与目标判定一致，不跟随鼠标。")
-    toggle(tabs.Aim, "AimShowFOV", "显示范围圈")
-    slider(tabs.Aim, "AimDistance", "最大目标距离 · studs", 50, 3000, 0)
-    slider(tabs.Aim, "AimSmooth", "平滑系数", 1, 30, 1, "按时间计算转向，减少不同帧率下的差异。")
+    dropdown(tabs.AimTarget, "AimPart", "瞄准部位", {"Head", "Torso"}, "Head：头部；Torso：躯干。")
+    slider(tabs.AimRange, "AimFOV", "范围圈半径 · px", 20, 600, 0)
+    paragraph(tabs.AimRange, "圈心与判定", "步行固定画面中心；车内由“车内范围圈”设置决定。显示圈与目标判定一致，不跟随鼠标。")
+    toggle(tabs.AimRange, "AimShowFOV", "显示范围圈")
+    slider(tabs.AimTarget, "AimDistance", "最大目标距离 · studs", 50, 3000, 0)
+    slider(tabs.AimTarget, "AimSmooth", "平滑系数", 1, 30, 1, "按时间计算转向，减少不同帧率下的差异。")
 
-    toggle(tabs.Silent, "SilentEnabled", "静默自瞄", "启用时关闭平滑自瞄；具体适配状态见总览。")
+    toggle(tabs.Silent, "SilentEnabled", "静默自瞄", "启用时关闭平滑自瞄；适配状态见本页下方。")
     local partNames={Head="头",Torso="身体",Feet="脚"}
     local partCodes={["头"]="Head",["身体"]="Torso",["脚"]="Feet"}
     local regionOption
@@ -6809,28 +6887,31 @@ return function(App, Fluent)
         synchronizing=wasSynchronizing
     end
     refreshSilentProbability()
-    slider(tabs.Silent, "SilentFOV", "范围圈半径 · px", 20, 600, 0)
-    toggle(tabs.Silent, "SilentShowFOV", "显示范围圈")
-    slider(tabs.Silent, "SilentDistance", "最大目标距离 · studs", 50, 3000, 0)
-    paragraph(tabs.Silent, "射击验证", "客户端干预与服务器命中分别记录；总览展示适配、拦截和失败状态。")
+    slider(tabs.SilentRange, "SilentFOV", "范围圈半径 · px", 20, 600, 0)
+    toggle(tabs.SilentRange, "SilentShowFOV", "显示范围圈")
+    slider(tabs.SilentRange, "SilentDistance", "最大目标距离 · studs", 50, 3000, 0)
+    paragraph(tabs.SilentStatus, "射击验证", "客户端干预与服务器命中分别记录；本页展示适配、拦截和失败状态。")
 
-    local pickup = tabs.Farm:AddSection("现金与金库拾取")
+    local pickup = tabs.Pickup:AddSection("现金与金库拾取")
     toggle(pickup, "PickupEnabled", "自动拾取周围现金")
     slider(pickup, "PickupRange", "拾取范围 · studs", 3, 100, 0)
     paragraph(pickup,"拾取范围","每 0.1 秒检查附近现金。金库中央现金堆最多 14 studs、托盘现金最多 10 studs；等待原生收取流程完成后继续。")
-    local safe=tabs.Farm:AddSection("保险箱自动解密")
+    local safe=tabs.Safe:AddSection("保险箱自动解密")
     toggle(safe,"AutoSafeEnabled","自动解密附近保险箱","自动交互并逐位输入数字序列；移动或 ATM 农场运行时暂停。")
     slider(safe,"AutoSafeRange","保险箱交互范围 · studs",3,14,0)
     local safeStatus=paragraph(safe,"解密状态","尚未启动。")
     local atm = tabs.Farm:AddSection("ATM 自动掠夺")
     toggle(atm, "ATMFarmEnabled", "启动 ATM 农场", "遍历可用 ATM，过滤已被掠夺、损坏或无效对象。")
-    slider(atm, "ATMMinDelay", "最短传送间隔 · 秒", 6, 9, 1)
-    slider(atm, "ATMMaxDelay", "最长传送间隔 · 秒", 6, 9, 1)
-    slider(atm,"ATMHitInterval","击打间隔 · 秒",0.21,0.72,2,"默认 0.22 秒；击打受游戏实际冷却与命中反馈影响。")
-    toggle(atm, "ATMDiscover", "自动发现未加载区域", "无可用机器时按分区移动发现 ATM，坐标持久缓存；扫描遵守 6–9 秒间隔。")
-    atm:AddButton({Title = "刷新 ATM 列表", Callback = function() App:RefreshATMs() end})
-    atm:AddButton({Title = "重新扫描分区", Callback = function() App:ResetDiscovery() end})
-    paragraph(tabs.Farm, "ATM 状态", "自动农场状态、目标和失败信息显示在总览。流式加载尚未复制到客户端的对象需等待加载。")
+    local atmTiming=tabs.Farm:AddSection("传送与击打间隔")
+    slider(atmTiming, "ATMMinDelay", "最短传送间隔 · 秒", 6, 9, 1)
+    slider(atmTiming, "ATMMaxDelay", "最长传送间隔 · 秒", 6, 9, 1)
+    slider(atmTiming,"ATMHitInterval","击打间隔 · 秒",0.21,0.72,2,"默认 0.22 秒；击打受游戏实际冷却与命中反馈影响。")
+    local atmDiscovery=tabs.Farm:AddSection("地图发现与列表")
+    toggle(atmDiscovery, "ATMDiscover", "自动发现未加载区域", "无可用机器时按分区移动发现 ATM，坐标持久缓存；扫描遵守 6–9 秒间隔。")
+    atmDiscovery:AddButton({Title = "刷新 ATM 列表", Callback = function() App:RefreshATMs() end})
+    atmDiscovery:AddButton({Title = "重新扫描分区", Callback = function() App:ResetDiscovery() end})
+    local farmStatus=paragraph(tabs.Farm,"当前农场状态","未启动。")
+    paragraph(tabs.Farm,"加载说明","尚未复制到客户端的 ATM 需等待地图区域加载。")
 
     local waypointStatus=paragraph(tabs.Movement,"当前地图标点","请先在游戏地图上设置标点。")
     tabs.Movement:AddButton({Title="传送到地图标点",Description="读取当前标点，停止 ATM 农场后分段前往。",Callback=function()
@@ -6839,17 +6920,18 @@ return function(App, Fluent)
     end})
     tabs.Movement:AddButton({Title="取消标点传送",Callback=function() App:CancelWaypointTravel() end})
     local movementStatus=paragraph(tabs.Movement,"传送状态","尚未启动。")
-    local movement=tabs.Movement:AddSection("共用移动参数")
-    toggle(movement,"TravelThroughWalls","传送时穿越建筑","仅移动期间调整角色碰撞；到达、取消、重生或卸载后恢复，墙内取消时退回空闲位置。")
-    slider(movement,"TPTravelSpeed","移动速度 · studs/s",4,60,0,"按帧连续推进；发生回滚时降速，稳定后逐渐恢复。地图与农场共用。")
-    slider(movement,"TPMaxStep","单帧位移上限 · studs",1,24,0,"限制卡顿或低帧率下的移动步长。")
+    local movement=tabs.Movement:AddSection("固定移动速度")
+    paragraph(movement,"传送与飞行速度","固定 16 studs/s，不提供调速或穿墙。首次位置回滚立即停止并冷却；游戏服务器的具体检测规则无法从客户端保证。")
+    local flight=tabs.Movement:AddSection("同原理飞行")
+    toggle(flight,"FlightEnabled","开启飞行","桌面 WASD、空格上升、Ctrl 下降；手机使用屏幕方向键和升降键。开始传送时自动退出。")
+    local flightStatus=paragraph(flight,"飞行状态","飞行未开启。")
 
-    paragraph(tabs.Settings, "界面", "本地 Fluent 源码 · 蓝青粉渐变 · 关闭 Acrylic 模糊\n桌面：Right Shift / 悬浮按钮；触屏：悬浮按钮，支持拖动。")
-    slider(tabs.Settings,"UITransparency","背景透明度",0,0.75,2,"0 为不透明，默认 0.35；只调整背景，文字保持清晰。")
-    tabs.Settings:AddButton({Title = "保存当前配置", Callback = function() App:SaveConfig() end})
-    tabs.Settings:AddButton({Title = "加载配置", Callback = function() App:LoadConfig() end})
-    tabs.Settings:AddButton({Title = "恢复默认设置", Callback = function() App:ResetConfig() end})
-    tabs.Settings:AddButton({Title = "卸载脚本", Description = "停止功能、移除绘制并断开监听。", Callback = function() App:Unload() end})
+    paragraph(tabs.Appearance, "界面", "本地 Fluent 源码 · 蓝青粉渐变 · 关闭 Acrylic 模糊\n桌面：Right Shift / 悬浮按钮；触屏：悬浮按钮，支持拖动。")
+    slider(tabs.Appearance,"UITransparency","背景透明度",0,0.75,2,"0 为不透明，默认 0.35；只调整背景，文字保持清晰。")
+    tabs.Config:AddButton({Title = "保存当前配置", Callback = function() App:SaveConfig() end})
+    tabs.Config:AddButton({Title = "加载配置", Callback = function() App:LoadConfig() end})
+    tabs.Config:AddButton({Title = "恢复默认设置", Callback = function() App:ResetConfig() end})
+    tabs.Session:AddButton({Title = "卸载脚本", Description = "停止功能、移除绘制并断开监听。", Callback = function() App:Unload() end})
 
     local function refresh()
         if not alive or Fluent.Unloaded then return end
@@ -6891,8 +6973,8 @@ return function(App, Fluent)
         update(farmStatus, status.ATM)
         update(safeStatus,status.Safe)
         update(performance, status.Performance)
-        update(navigationStatus,status.Navigation)
         update(movementStatus,status.Navigation)
+        update(flightStatus,status.Flight)
         if App.GetMapWaypoint then
             local position,name=App:GetMapWaypoint()
             update(waypointStatus,position and string.format("%s · X %.0f / Y %.0f / Z %.0f",name,position.X,position.Y,position.Z) or name)
@@ -7084,6 +7166,7 @@ return function(App)
         return (kind == "Cash" and config.LootCash)
             or (kind == "Safe" and config.LootSafe)
             or (kind == "ATM" and config.LootATM)
+            or (kind == "Valuable" and config.LootValuables)
     end
 
     local aimCircle = make("Circle", {Thickness = 1, Filled = false, Color = defaultPlayer})
@@ -7261,11 +7344,12 @@ return function(App)
                     record.Entry = entry
                     record.World = world
                     record.Distance2 = distance2
-                    record.Moving = entry.Kind == "Cash" or not entry.Part.Anchored
+                    record.Moving = entry.Kind == "Cash" or entry.Kind == "Valuable" or not entry.Part.Anchored
                     table.insert(nearest, record)
                     eligible = true
                     local kind = entry.Kind
-                    local color = kind == "Cash" and (config.CashColor or defaultCash)
+                    local color = kind == "Valuable" and (entry.Color or white)
+                        or kind == "Cash" and (config.CashColor or defaultCash)
                         or kind == "Safe" and (config.SafeColor or defaultSafe)
                         or (config.ATMColor or defaultATM)
                     if typeof(color) ~= "Color3" then color = defaultATM end
@@ -7276,6 +7360,10 @@ return function(App)
                         record.NextText = now + 0.25
                         local label=entry.Label or labels[kind] or kind
                         if kind=="Cash" and type(entry.Amount)=="number" then label..=string.format(" $%.0f",entry.Amount) end
+                        if kind=="Valuable" then
+                            label..=" ["..tostring(entry.RarityLabel or "普通").."]"
+                            if type(entry.SellValue)=="number" then label..=string.format(" $%.0f",entry.SellValue) end
+                        end
                         record.Text = string.format("%s · %d st%s", label,
                             math.floor(math.sqrt(distance2) + 0.5), empty and " · 已空" or "")
                     end
@@ -7292,6 +7380,7 @@ return function(App)
         lootConfigStamp = {
             config.LootCash, config.LootSafe, config.LootATM, config.HideEmpty,
             config.LootDistance, config.CashColor, config.SafeColor, config.ATMColor,
+            config.LootValuables,
         }
     end
 
@@ -7300,6 +7389,7 @@ return function(App)
             or lootConfigStamp[3] ~= config.LootATM or lootConfigStamp[4] ~= config.HideEmpty
             or lootConfigStamp[5] ~= config.LootDistance or lootConfigStamp[6] ~= config.CashColor
             or lootConfigStamp[7] ~= config.SafeColor or lootConfigStamp[8] ~= config.ATMColor
+            or lootConfigStamp[9] ~= config.LootValuables
     end
 
     local function renderLoot(camera, config)
@@ -7421,6 +7511,120 @@ return function(App)
             for _, record in pairs(lootRecords) do hideRecord(record) end
         else App:Recovered("ESP 绘制") end
     end)
+end
+
+end)()
+local makeNativeLoot = (function()
+-- Text-only loot ESP for mobile executors without Drawing.
+return function(App)
+    if Drawing and type(Drawing.new)=="function" then return end
+    local RunService=game:GetService("RunService")
+    local cameraService=game:GetService("Workspace")
+    local layer=Instance.new("ScreenGui")
+    layer.Name="MzpNativeLootLabels"
+    layer.IgnoreGuiInset=true
+    layer.ResetOnSpawn=false
+    layer.DisplayOrder=29
+    local parent=game:GetService("CoreGui")
+    if type(gethui)=="function" then
+        local ok,result=pcall(gethui)
+        if ok and typeof(result)=="Instance" then parent=result end
+    end
+    local mounted=pcall(function() layer.Parent=parent end)
+    if not mounted then
+        layer:Destroy()
+        App.Status.Message="手机端物资标记无法挂载界面。"
+        return
+    end
+    local records={}
+    local nextUpdate=0
+    local names={Cash="现金",Safe="保险箱",ATM="ATM"}
+    local function enabled(entry,config)
+        if not entry or not entry.Instance or not entry.Instance.Parent
+            or not entry.Part or not entry.Part.Parent then return false end
+        if config.HideEmpty and entry.Available==false then return false end
+        return entry.Kind=="Valuable" and config.LootValuables
+            or entry.Kind=="Cash" and config.LootCash
+            or entry.Kind=="Safe" and config.LootSafe
+            or entry.Kind=="ATM" and config.LootATM
+    end
+    local function getLabel(key)
+        local label=records[key]
+        if label then return label end
+        label=Instance.new("TextLabel")
+        label.Name="MzpLootText"
+        label.Size=UDim2.fromOffset(310,24)
+        label.AnchorPoint=Vector2.new(0.5,0)
+        label.BackgroundTransparency=1
+        label.BorderSizePixel=0
+        label.Font=Enum.Font.SourceSansSemibold
+        label.TextSize=15
+        label.TextColor3=Color3.new(1,1,1)
+        label.TextStrokeColor3=Color3.fromRGB(12,14,22)
+        label.TextStrokeTransparency=0.2
+        label.TextXAlignment=Enum.TextXAlignment.Center
+        label.TextYAlignment=Enum.TextYAlignment.Top
+        label.Visible=false
+        label.Parent=layer
+        records[key]=label
+        return label
+    end
+    local function render()
+        if not App.Alive or os.clock()<nextUpdate then return end
+        nextUpdate=os.clock()+1/15
+        local camera=cameraService.CurrentCamera
+        local config=App.Config
+        local maximum=math.max(0,tonumber(config.LootDistance) or 1500)
+        for key,entry in pairs(App.Loot) do
+            local label=records[key]
+            if camera and enabled(entry,config) then
+                local world=entry.Kind=="ATM" and entry.Gizmo and entry.Gizmo.position or entry.Part.Position
+                if typeof(world)=="Vector3" then
+                    local distance=(world-camera.CFrame.Position).Magnitude
+                    if distance<=maximum then
+                        local point,onScreen=camera:WorldToViewportPoint(world)
+                        if onScreen and point.Z>0.1 then
+                            label=getLabel(key)
+                            local title=entry.Label or names[entry.Kind] or entry.Kind
+                            if entry.Kind=="Valuable" then
+                                title..=" ["..tostring(entry.RarityLabel or "普通").."]"
+                                if type(entry.SellValue)=="number" then
+                                    title..=string.format(" $%.0f",entry.SellValue)
+                                end
+                            elseif entry.Kind=="Cash" and type(entry.Amount)=="number" then
+                                title..=string.format(" $%.0f",entry.Amount)
+                            end
+                            label.Text=string.format("%s · %d st%s",title,math.floor(distance+0.5),
+                                entry.Available==false and " · 已空" or "")
+                            local color=entry.Kind=="Valuable" and entry.Color
+                                or entry.Kind=="Cash" and config.CashColor
+                                or entry.Kind=="Safe" and config.SafeColor or config.ATMColor
+                            label.TextColor3=typeof(color)=="Color3" and color or Color3.new(1,1,1)
+                            label.Position=UDim2.fromOffset(point.X,point.Y)
+                            label.Visible=true
+                        elseif label then label.Visible=false end
+                    elseif label then label.Visible=false end
+                elseif label then label.Visible=false end
+            elseif label then label.Visible=false end
+        end
+        for key,label in pairs(records) do
+            if not App.Loot[key] then label:Destroy();records[key]=nil end
+        end
+    end
+    local connection
+    connection=RunService.RenderStepped:Connect(function()
+        local ok,err=pcall(render)
+        if not ok then
+            connection:Disconnect()
+            App:Error("手机物资绘制",err)
+        end
+    end)
+    App:OnCleanup(function()
+        connection:Disconnect()
+        layer:Destroy()
+        table.clear(records)
+    end)
+    App.Status.Message="已启用手机兼容物资文字透视；人物绘制需要 Drawing。"
 end
 
 end)()
@@ -8192,10 +8396,15 @@ local makeTravel = (function()
 return function(App)
     local LP=game:GetService("Players").LocalPlayer
     local RunService=game:GetService("RunService")
+    local SPEED=16
+    local MAX_STEP=0.8
+    App.MovementSpeed=SPEED
     local stats={Busy=false,Segments=0,Rollbacks=0,Confirmed=0,Speed=0,Remaining=0,ServerVerified=false,Factor=1}
     App.MovementStats=stats
     function App.ComputeTravelStep(distance,speed,dt,limit)
-        if distance~=distance or speed~=speed or dt~=dt or limit~=limit then return 0 end
+        for _,n in {distance,speed,dt,limit} do
+            if type(n)~="number" or n~=n or math.abs(n)==math.huge then return 0 end
+        end
         return math.max(0,math.min(distance,limit,speed*math.clamp(dt,0,0.05)))
     end
     local function travel(destination,predicate,statusKey)
@@ -8205,55 +8414,50 @@ return function(App)
         if not root or not humanoid or humanoid.Health<=0 or humanoid.SeatPart then return false,"角色尚未就绪或仍在座位中" end
         local goal=destination.Position
         local initial=(goal-root.Position).Magnitude
-        local retries=0
+        local startingServerPosition=LP:GetAttribute("position")
         local expires=os.clock()+math.max(30,initial/math.max(4,humanoid.WalkSpeed)*2+20)
         local function running()
             return App:AutomationRoot(character)~=nil and humanoid.Health>0 and not humanoid.SeatPart and (not predicate or predicate())
         end
-        if initial>150 then pcall(function() LP:RequestStreamAroundAsync(goal,1.5) end) end
+        if initial>150 then task.spawn(function()
+            if running() then pcall(function() LP:RequestStreamAroundAsync(goal,1.5) end) end
+        end) end
         if not running() then return false,"移动已取消" end
-        local collision=App.Config.TravelThroughWalls and App:BeginTravelCollision(character) or nil
-        if collision and not collision:ClearAt(destination) then return false,"落点位于实体内部，请重新选择" end
+        local cast=RaycastParams.new()
+        cast.FilterType=Enum.RaycastFilterType.Exclude
+        cast.FilterDescendantsInstances={character}
+        cast.RespectCanCollide=true
+        cast.CollisionGroup=root.CollisionGroup
         local lastFrame=os.clock()
         local expected=root.Position
-        local stableAt=lastFrame
         local nextStatus=0
         while running() and os.clock()<expires do
             RunService.Heartbeat:Wait()
             if not running() then return false,"移动已取消" end
             local now=os.clock()
-            if collision then
-                if not App.Config.TravelThroughWalls then return false,"穿越开关已关闭，移动停止" end
-                collision:Checkpoint(now)
-            end
             local dt=now-lastFrame
             lastFrame=now
             root=character.PrimaryPart
             if not root then return false,"角色根部件不可用" end
             local errorDistance=(root.Position-expected).Magnitude
             if errorDistance>3 then
-                retries+=1;stats.Rollbacks+=1;stableAt=now
-                stats.Factor=math.max(0.125,stats.Factor*0.65)
-                App.Status[statusKey]="位置发生回滚，降低推进速度后重试。"
-                if retries>=2 then
-                    App:RecordFailure("移动恢复","重复位置回滚",10,60)
-                    return false,"重复回滚，移动进入冷却"
-                end
-                if not App:Wait(0.4,running) then return false,"移动已取消" end
-                expected=root.Position;lastFrame=os.clock();nextStatus=lastFrame+0.5
-                continue
+                stats.Rollbacks+=1
+                App:RecordFailure("移动恢复","传送位置回滚，已停止",300,300)
+                return false,"位置回滚，已停止本次移动"
             end
-            if now-stableAt>2 then
-                stats.Factor=math.min(1,stats.Factor+math.min(dt,0.05)*0.03)
-            end
-            local speed=math.max(4,App.Config.TPTravelSpeed*stats.Factor)
-            local stepLimit=math.max(0.25,App.Config.TPMaxStep*stats.Factor)
+            local speed=SPEED
+            local stepLimit=MAX_STEP
             local delta=goal-root.Position
             stats.Remaining=delta.Magnitude
             stats.Speed=speed
             if delta.Magnitude<0.5 then break end
             local distance=App.ComputeTravelStep(delta.Magnitude,speed,dt,stepLimit)
             local target=root.Position+delta.Unit*distance
+            local displacement=target-root.Position
+            if displacement.Magnitude>0 then
+                local hit=workspace:Blockcast(root.CFrame,root.Size*0.8,displacement,cast)
+                if hit then return false,"直线路径遇到障碍，已停止" end
+            end
             root.AssemblyLinearVelocity=Vector3.zero
             root.AssemblyAngularVelocity=Vector3.zero
             root.CFrame=CFrame.new(target)*destination.Rotation
@@ -8268,38 +8472,49 @@ return function(App)
         if os.clock()>=expires then return false,"分段移动超时" end
         root=character.PrimaryPart
         if not root then return false,"角色根部件不可用" end
-        root.CFrame=destination
-        if collision then
-            if not collision:ClearAt(destination) then return false,"落点被实体占用，停止移动" end
-            collision:Close()
+        local finalDelta=goal-root.Position
+        if finalDelta.Magnitude>0 then
+            local hit=workspace:Blockcast(root.CFrame,root.Size*0.8,finalDelta,cast)
+            if hit then return false,"落点路径受阻，已停止" end
         end
-        local stableUntil=os.clock()+2
+        root.CFrame=destination
+        local confirmationStart=os.clock()
+        local stableUntil=confirmationStart+2
+        local confirmedSince=nil
+        local initialServerPosition=startingServerPosition
+        local fresh=initial<0.5
         local accepted=false
         while running() and os.clock()<stableUntil do
             if not root.Parent or character.PrimaryPart~=root then return false,"角色根部件已变化" end
-            if (root.Position-goal).Magnitude>12 then
-                stats.Rollbacks+=1;App:RecordFailure("移动恢复","最终落点被回滚",10,60)
+            if (root.Position-goal).Magnitude>6 then
+                stats.Rollbacks+=1;App:RecordFailure("移动恢复","最终落点被回滚",300,300)
                 return false,"最终落点被回滚"
             end
             local serverPosition=LP:GetAttribute("position")
-            if typeof(serverPosition)=="Vector3" and (serverPosition-goal).Magnitude<14 then accepted=true end
-            if not App:Wait(0.15,running) then return false,"移动已取消" end
+            if serverPosition~=initialServerPosition then fresh=true end
+            if fresh and typeof(serverPosition)=="Vector3" and (serverPosition-goal).Magnitude<6 then
+                confirmedSince=confirmedSince or os.clock()
+                if os.clock()-confirmedSince>=0.35 then accepted=true;break end
+            else confirmedSince=nil end
+            if not App:Wait(0.05,running) then return false,"移动已取消" end
         end
         if not running() then return false,"移动已取消" end
         local finalServerPosition=LP:GetAttribute("position")
-        accepted=accepted and typeof(finalServerPosition)=="Vector3" and (finalServerPosition-goal).Magnitude<14
-        if not root.Parent or (root.Position-goal).Magnitude>12 then return false,"最终位置未保持稳定" end
+        accepted=accepted and typeof(finalServerPosition)=="Vector3" and (finalServerPosition-goal).Magnitude<6
+        if not root.Parent or (root.Position-goal).Magnitude>6 then return false,"最终位置未保持稳定" end
         stats.ServerVerified=accepted
         if not accepted then
-            App:RecordFailure("移动恢复","未收到服务器落点确认",10,60)
+            App:RecordFailure("移动恢复","未收到服务器落点确认",300,300)
             return false,"未收到服务器落点确认"
         end
         App:Recovered("移动恢复")
         stats.Confirmed+=1;stats.Remaining=0
+        stats.ConfirmationSeconds=os.clock()-confirmationStart
         return true,"服务器位置已确认"
     end
     function App:TravelTo(destination,predicate,statusKey)
         if typeof(destination)~="CFrame" then return false,"目标必须为 CFrame" end
+        if self.StopFlight then self:StopFlight("已切换到传送") end
         if stats.Busy then return false,"已有移动任务" end
         local cooldown=self:RetryRemaining("移动恢复")
         if cooldown>0 then return false,string.format("等待移动恢复 · %.1f 秒",cooldown) end
@@ -8307,14 +8522,196 @@ return function(App)
         local p=destination.Position
         if p.X~=p.X or p.Y~=p.Y or p.Z~=p.Z or p.Magnitude==math.huge then return false,"目标坐标无效" end
         stats.Busy=true;stats.ServerVerified=false;stats.LastError=nil
+        stats.ConfirmationSeconds=nil
+        local started=os.clock()
         local result={pcall(travel,destination,predicate,statusKey or "ATM")}
         App:EndTravelCollision()
         stats.Busy=false
+        stats.LastDuration=os.clock()-started
         if not result[1] then stats.LastError=tostring(result[2]);return false,stats.LastError end
         if not result[2] then stats.LastError=result[3] end
         return result[2],result[3]
     end
     App:OnCleanup(function() App:EndTravelCollision();stats.Busy=false end)
+end
+
+end)()
+local makeFlight = (function()
+-- Fixed-speed, collision-respecting flight with touch controls.
+return function(App)
+    local Players=game:GetService("Players")
+    local RunService=game:GetService("RunService")
+    local Input=game:GetService("UserInputService")
+    local Actions=game:GetService("ContextActionService")
+    local GuiService=game:GetService("GuiService")
+    local LP=Players.LocalPlayer
+    local SPEED=assert(App.MovementSpeed,"Movement speed was not initialized")
+    local active
+    local focused=true
+    local held={}
+    local names={Forward="MzpFlyForward",Backward="MzpFlyBackward",Left="MzpFlyLeft",
+        Right="MzpFlyRight",Up="MzpFlyUp",Down="MzpFlyDown"}
+    local controls={
+        {"Forward","前",UDim2.new(0,90,1,-210),Enum.KeyCode.W,Enum.KeyCode.Up},
+        {"Backward","后",UDim2.new(0,90,1,-125),Enum.KeyCode.S,Enum.KeyCode.Down},
+        {"Left","左",UDim2.new(0,20,1,-165),Enum.KeyCode.A,Enum.KeyCode.Left},
+        {"Right","右",UDim2.new(0,160,1,-165),Enum.KeyCode.D,Enum.KeyCode.Right},
+        {"Up","升",UDim2.new(1,-165,1,-205),Enum.KeyCode.Space,Enum.KeyCode.E},
+        {"Down","降",UDim2.new(1,-165,1,-125),Enum.KeyCode.LeftControl,Enum.KeyCode.Q},
+    }
+    local stats={Active=false,Speed=0,Distance=0,Rollbacks=0}
+    App.FlightStats=stats
+    App.Status.Flight="飞行未开启。"
+
+    function App.FlightDirection(forward,right,horizontal,vertical)
+        local direction=right*horizontal.X+forward*(-horizontal.Z)+Vector3.yAxis*vertical
+        return direction.Magnitude>1 and direction.Unit or direction
+    end
+
+    local function inputPaused()
+        return not focused or Input:GetFocusedTextBox()~=nil or GuiService.MenuIsOpen
+    end
+    local function bindControls()
+        for _,entry in ipairs(controls) do
+            local key,name=entry[1],names[entry[1]]
+            Actions:BindActionAtPriority(name,function(_,state)
+                if state==Enum.UserInputState.Begin then held[key]=not inputPaused()
+                elseif state==Enum.UserInputState.End or state==Enum.UserInputState.Cancel then held[key]=nil end
+                return inputPaused() and Enum.ContextActionResult.Pass or Enum.ContextActionResult.Sink
+            end,true,3000,entry[4],entry[5])
+            Actions:SetTitle(name,entry[2])
+            Actions:SetPosition(name,entry[3])
+        end
+    end
+    local function unbindControls()
+        for _,name in pairs(names) do Actions:UnbindAction(name) end
+        table.clear(held)
+    end
+    local function directionFor(state)
+        if inputPaused() then table.clear(held);return Vector3.zero end
+        local camera=workspace.CurrentCamera
+        if not camera then return Vector3.zero end
+        local forward=Vector3.new(camera.CFrame.LookVector.X,0,camera.CFrame.LookVector.Z)
+        if forward.Magnitude<0.01 then
+            forward=Vector3.new(state.Root.CFrame.LookVector.X,0,state.Root.CFrame.LookVector.Z)
+        end
+        if forward.Magnitude<0.01 then return Vector3.zero end
+        forward=forward.Unit
+        local right=Vector3.new(camera.CFrame.RightVector.X,0,camera.CFrame.RightVector.Z)
+        right=right.Magnitude>0.01 and right.Unit or Vector3.new(-forward.Z,0,forward.X)
+        local x=(held.Right and 1 or 0)-(held.Left and 1 or 0)
+        local z=(held.Forward and 1 or 0)-(held.Backward and 1 or 0)
+        local y=(held.Up and 1 or 0)-(held.Down and 1 or 0)
+        if x==0 and z==0 and Input.TouchEnabled then
+            local move=state.Humanoid.MoveDirection
+            if move.Magnitude>0.1 then
+                x=move:Dot(right)
+                z=move:Dot(forward)
+            end
+        end
+        local direction=right*x+forward*z+Vector3.yAxis*y
+        return direction.Magnitude>1 and direction.Unit or direction
+    end
+    function App:GetFlightDirection()
+        return active and directionFor(active) or Vector3.zero
+    end
+
+    function App:StopFlight(reason)
+        self.Config.FlightEnabled=false
+        local old=active
+        active=nil
+        stats.Active=false;stats.Speed=0
+        unbindControls()
+        if old then
+            if old.Connection then old.Connection:Disconnect() end
+            if old.Velocity then old.Velocity:Destroy() end
+            if old.Attachment then old.Attachment:Destroy() end
+            if old.Root.Parent then old.Root.AssemblyLinearVelocity=Vector3.zero end
+            if old.Humanoid.Parent then
+                old.Humanoid.AutoRotate=old.AutoRotate
+                old.Humanoid.PlatformStand=old.PlatformStand
+                if old.Humanoid.Health>0 and not old.PlatformStand then
+                    old.Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end
+        end
+        self.Status.Flight=reason or "飞行已关闭。"
+        return true
+    end
+
+    function App:SetFlightEnabled(enabled)
+        if not enabled then return self:StopFlight() end
+        if active then self.Config.FlightEnabled=true;return true end
+        if not self.Alive then return false end
+        if self.MovementStats.Busy or self.NavigationBusy or self:RetryRemaining("移动恢复")>0 then
+            self.Status.Flight="移动任务或恢复冷却尚未结束。";return false
+        end
+        local root,_,character=self:AutomationRoot()
+        local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid or humanoid.SeatPart then
+            self.Status.Flight="等待存活角色离开座位。";return false
+        end
+        self:Set("ATMFarmEnabled",false)
+        if self.CancelSafeSequence then self:CancelSafeSequence() end
+        local state={Root=root,Character=character,Humanoid=humanoid,AutoRotate=humanoid.AutoRotate,
+            PlatformStand=humanoid.PlatformStand,LastPosition=root.Position,LastAt=os.clock(),NextStatus=0}
+        active=state
+        local ok,err=xpcall(function()
+            state.Attachment=Instance.new("Attachment")
+            state.Attachment.Name="MzpFlightAttachment"
+            state.Attachment.Parent=root
+            state.Velocity=Instance.new("LinearVelocity")
+            state.Velocity.Name="MzpFlightVelocity"
+            state.Velocity.Attachment0=state.Attachment
+            state.Velocity.RelativeTo=Enum.ActuatorRelativeTo.World
+            state.Velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
+            state.Velocity.VectorVelocity=Vector3.zero
+            state.Velocity.ForceLimitsEnabled=false
+            state.Velocity.Parent=root
+            humanoid.AutoRotate=false
+            humanoid.PlatformStand=true
+            bindControls()
+            stats.Active=true;stats.Distance=0;stats.Rollbacks=0;self.Config.FlightEnabled=true
+            state.Connection=RunService.Heartbeat:Connect(function()
+                local success,message=pcall(function()
+                    if active~=state then return end
+                    if not App.Alive or not App.Config.FlightEnabled or LP.Character~=character
+                        or character.PrimaryPart~=root or humanoid.Health<=0 or humanoid.SeatPart then
+                        App:StopFlight("角色状态改变，飞行已停止。");return
+                    end
+                    if App.MovementStats.Busy then App:StopFlight("已切换到传送。");return end
+                    local now=os.clock()
+                    local elapsed=math.clamp(now-state.LastAt,0,0.25)
+                    local displacement=(root.Position-state.LastPosition).Magnitude
+                    if displacement>SPEED*elapsed+4 then
+                        stats.Rollbacks+=1
+                        App:RecordFailure("移动恢复","飞行位置回滚，已停止",300,300)
+                        App:StopFlight("飞行位置回滚，已停止并进入冷却。");return
+                    end
+                    stats.Distance+=displacement
+                    state.LastPosition=root.Position;state.LastAt=now
+                    local direction=directionFor(state)
+                    state.Velocity.VectorVelocity=direction*SPEED
+                    stats.Speed=direction.Magnitude*SPEED
+                    if now>=state.NextStatus then
+                        state.NextStatus=now+0.25
+                        App.Status.Flight=string.format("飞行中 · 固定 %d studs/s · 触屏方向键 / 升降",SPEED)
+                    end
+                end)
+                if not success then
+                    App:StopFlight("飞行异常，角色控制已恢复。")
+                    App:Error("飞行",message)
+                end
+            end)
+        end,debug.traceback)
+        if not ok then self:StopFlight("飞行初始化失败。");self:Error("飞行",err);return false end
+        self.Status.Flight="飞行已开启 · 固定 16 studs/s"
+        return true
+    end
+    App:Connect(Input.WindowFocusReleased,function() focused=false;table.clear(held) end)
+    App:Connect(Input.WindowFocused,function() focused=true end)
+    App:Connect(LP.CharacterRemoving,function() App:StopFlight("角色已移除，飞行关闭。") end)
+    App:OnCleanup(function() App:StopFlight("脚本已卸载。") end)
 end
 
 end)()
@@ -8518,6 +8915,7 @@ return function(App)
         if busy then self.Status.Navigation="正在取消标点传送…" else self.Status.Navigation="当前没有标点传送任务。" end
     end
     function App:StartWaypointTravel()
+        if self.StopFlight then self:StopFlight("已切换到标点传送") end
         if busy then return false,"已有标点传送任务。" end
         local cooldown=self:RetryRemaining("移动恢复")
         if cooldown>0 then return false,string.format("等待移动恢复 · %.1f 秒",cooldown) end
@@ -8540,9 +8938,12 @@ return function(App)
                 while self.MovementStats.Busy and running() and os.clock()<expires do task.wait(0.1) end
                 if not running() then return end
                 if self.MovementStats.Busy then self.Status.Navigation="前一个移动任务尚未结束。";return end
-                pcall(function() LP:RequestStreamAroundAsync(position,2) end)
-                if not running() then return end
                 local destination,reason=self:ResolveWaypointLanding(position)
+                if not destination then
+                    pcall(function() LP:RequestStreamAroundAsync(position,1.5) end)
+                    if not running() then return end
+                    destination,reason=self:ResolveWaypointLanding(position)
+                end
                 if not destination then self.Status.Navigation=reason;return end
                 local arrived,message=self:TravelTo(destination,running,"Navigation")
                 if not running() then return end
@@ -9054,6 +9455,7 @@ makeMenu(App, Fluent)
 makeInputs(App)
 makeCollision(App)
 makeTravel(App)
+makeFlight(App)
 makeCover(App)
 makePrediction(App)
 makeNavigation(App)
@@ -9063,6 +9465,7 @@ makeMobile(App, Fluent)
 makeVisibility(App)
 makeAimGeometry(App)
 makeVisuals(App)
+makeNativeLoot(App)
 makeCombat(App)
 makeAim(App)
 if App.PreviousMinimized ~= nil and App.UIWindow.Minimized ~= App.PreviousMinimized then App.UIWindow:Minimize() end
